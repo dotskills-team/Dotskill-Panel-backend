@@ -18,4 +18,12 @@ router.post(
   AiController.chat,
 );
 
+// Analyzes a limited number of new or changed lead notes per call; repeat while `remaining` > 0.
+router.post(
+  "/followup/sync",
+  checkAuth(Role.SUPER_ADMIN, Role.ADMIN),
+  aiRateLimit,
+  AiController.syncFollowUpInsights,
+);
+
 export const AiRoutes = router;

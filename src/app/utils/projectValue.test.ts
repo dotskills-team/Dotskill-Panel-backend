@@ -26,6 +26,8 @@ const fullProject = () => ({
   outstandingAmount: 80000,
   overpaidAmount: 0,
   hasAdvance: true,
+  commissionUser: "u1",
+  commissionPercentage: 10,
 });
 
 const fullClient = () => ({

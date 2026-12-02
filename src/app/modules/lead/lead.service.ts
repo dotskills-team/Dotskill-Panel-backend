@@ -1039,6 +1039,19 @@ const getFollowUpCalendar = async () => {
 
 
 
+// Open leads (not deleted, converted, won or lost) with only the fields follow-up analysis needs.
+const getOpenLeadsForFollowUp = async () => {
+  return Lead.find({
+    isDeleted: false,
+    isConverted: { $ne: true },
+    status: { $nin: [LeadStatus.WON, LeadStatus.LOST] },
+  })
+    .select(
+      "firstName lastName phone company status priority contactStatus nextContactAt requirementTitle notes createdAt",
+    )
+    .lean();
+};
+
 // বাংলাদেশ UTC+6 (DST নেই)
 // const BD_OFFSET_MS = 6 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -1090,6 +1103,7 @@ export const LeadServices = {
   importLeads,
   restoreLead,
   permanentlyDeleteLead,
-  getFollowUpCalendar, 
+  getFollowUpCalendar,
+  getOpenLeadsForFollowUp,
 
 };

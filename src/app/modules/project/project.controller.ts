@@ -215,6 +215,21 @@ const getMyAssignedProjects = catchAsync(
   },
 );
 
+const getMyCommissions = catchAsync(
+  async (req: Request, res: Response, _next: NextFunction) => {
+    const result = await ProjectServices.getMyCommissions(
+      req.user as JwtPayload,
+    );
+
+    sendResponse(res, {
+      statusCode: httpStatus.OK,
+      success: true,
+      message: "Commissions retrieved successfully.",
+      data: result.data,
+      stats: result.stats,
+    });
+  },
+);
 
 export const ProjectControllers = {
     createProject,
@@ -227,4 +242,5 @@ export const ProjectControllers = {
     sendProjectInvoice,
     permanentDeleteProject,
     getMyAssignedProjects,
+    getMyCommissions,
 };

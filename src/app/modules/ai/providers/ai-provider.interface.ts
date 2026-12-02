@@ -49,6 +49,8 @@ export interface AiChatRequest {
   system: string;
   messages: AiChatTurn[];
   tools: AiToolDeclaration[];
+  /** Ask for a JSON-only reply. Only for requests without tools. */
+  json?: boolean;
 }
 
 export interface AiProvider {

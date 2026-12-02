@@ -19,6 +19,7 @@ import { AttendanceRoutes } from "../modules/attendance/attendance.route";
 import { KpiRoutes } from "../modules/kpi/kpi.route";
 import { KpiReportRoutes } from "../modules/kpi-report/kpi-report.route";
 import { AiRoutes } from "../modules/ai/ai.route";
+import { CommissionRoutes } from "../modules/commission/commission.route";
 export const router = Router();
 
 const moduleRoutes = [
@@ -60,6 +61,7 @@ const moduleRoutes = [
   { path: "/kpis", route: KpiRoutes },
   { path: "/kpi-reports", route: KpiReportRoutes },
   { path: "/ai", route: AiRoutes },
+  { path: "/commissions", route: CommissionRoutes },
 ];
 
 moduleRoutes.forEach((route) => {

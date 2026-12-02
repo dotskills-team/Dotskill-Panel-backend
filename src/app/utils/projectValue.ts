@@ -23,6 +23,9 @@ export const PROJECT_VALUE_FIELDS = [
   "outstandingAmount",
   "overpaidAmount",
   "hasAdvance",
+  // A commission amount or rate reveals the value; staff read their own via /projects/my-commissions
+  "commissionUser",
+  "commissionPercentage",
 ] as const;
 
 /** Client totals that are rolled up from project money. */

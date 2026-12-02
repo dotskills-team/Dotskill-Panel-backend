@@ -153,6 +153,20 @@ const projectSchema = new Schema<IProject>(
             type: Date,
         },
 
+        commissionUser: {
+            type: Schema.Types.ObjectId,
+            ref: "User",
+            default: null,
+            index: true,
+        },
+
+        commissionPercentage: {
+            type: Number,
+            min: [0, "Commission percentage cannot be negative"],
+            max: [100, "Commission percentage cannot exceed 100"],
+            default: 0,
+        },
+
         technologies: {
             type: [String],
             required: [true, "Technologies are required"],

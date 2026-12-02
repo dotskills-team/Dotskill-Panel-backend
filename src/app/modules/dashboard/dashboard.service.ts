@@ -11,6 +11,7 @@ import { FinancialAccount } from "../financial-account/financial-account.model";
 import { TeamSalary } from "../team-salary/team-salary.model";
 import { SalaryPaymentStatus } from "../team-salary/team-salary.constant";
 import { LeadStatus } from "../lead/lead.interface";
+import { CommissionPayment } from "../commission/commission.model";
 
 /* -------------------------------------------------------------------------- */
 /*                                   Types                                    */
@@ -348,6 +349,15 @@ const salaryPaidBetween = async (from: Date, to: Date) => {
   return row?.total ?? 0;
 };
 
+/** Staff commission actually paid out. Like salaries, it is not stored as an Expense record. */
+const commissionPaidBetween = async (from: Date, to: Date) => {
+  const [row] = (await CommissionPayment.aggregate([
+    { $match: { isReversed: false, paymentDate: { $gte: from, $lte: to } } },
+    { $group: { _id: null, total: { $sum: "$amount" } } },
+  ])) as Array<{ total: number }>;
+  return row?.total ?? 0;
+};
+
 const expensesByCategory = async (from: Date, to: Date) =>
   (await Expense.aggregate([
     { $match: { ...expenseMatch(), expenseDate: { $gte: from, $lte: to } } },
@@ -417,7 +427,7 @@ const buildAdmin = async (actor: FinanceActor, range: DashboardRange): Promise<B
   const allCollected = projects.reduce((s, p) => s + paidOf(p), 0);
   const periodCollected = collectedBetween(projects, range);
 
-  const [expPeriod, myBalance, leadRows, openLeads, salaryRows, expenseMap, collectedMap, categories, recentExpenses, salaryPaid] =
+  const [expPeriod, myBalance, leadRows, openLeads, salaryRows, expenseMap, collectedMap, categories, recentExpenses, salaryPaid, commissionPaid] =
     await Promise.all([
       expensesSince(range.from, undefined, range.to),
       myAccountsBalance(uid),
@@ -438,19 +448,21 @@ const buildAdmin = async (actor: FinanceActor, range: DashboardRange): Promise<B
       expensesByCategory(range.from, range.to),
       recentExpensesIn(range, 6),
       salaryPaidBetween(range.from, range.to),
+      commissionPaidBetween(range.from, range.to),
     ]);
 
   const salaryDue = salaryRows[0]?.due ?? 0;
   const totalLeads = leadRows.reduce((s, r) => s + r.count, 0);
   const leadCountOf = (status: string) => leadRows.find((r) => r._id === status)?.count ?? 0;
-  const net = periodCollected - (salaryPaid + expPeriod.total);
+  const net = periodCollected - (salaryPaid + commissionPaid + expPeriod.total);
 
   return {
     kpis: [
       { key: "collected", label: "Revenue", value: periodCollected, format: "currency", hint: `In the selected period · ${formatCount(allCollected)} in total`, tone: "emerald" },
       { key: "expenses", label: "Expenses", value: expPeriod.total, format: "currency", hint: `${expPeriod.count} recorded in the period`, tone: "rose" },
       { key: "totalSalary", label: "Total salary", value: salaryPaid, format: "currency", hint: "Team salary paid in the period", tone: "violet" },
-      { key: "net", label: "Net profit", value: net, format: "currency", hint: "Collected minus (salary + expenses) in the period", tone: net >= 0 ? "teal" : "amber" },
+      { key: "commissionPaid", label: "Commission paid", value: commissionPaid, format: "currency", hint: "Staff commission paid in the period", tone: "blue" },
+      { key: "net", label: "Net profit", value: net, format: "currency", hint: "Collected minus (salary + commission + expenses) in the period", tone: net >= 0 ? "teal" : "amber" },
       { key: "outstanding", label: "Outstanding dues", value: outstanding, format: "currency", hint: `${active.length} active project${active.length === 1 ? "" : "s"} · as of today`, tone: "amber" },
       { key: "salaryDue", label: "Salary due", value: salaryDue, format: "currency", hint: "Pending team salaries · as of today", tone: "violet" },
       { key: "openLeads", label: "Open leads", value: openLeads, format: "number", hint: `${totalLeads} leads in total`, tone: "sky" },
