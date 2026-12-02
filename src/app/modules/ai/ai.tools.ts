@@ -24,6 +24,12 @@ import { TransactionService } from "../transaction/transaction.service";
 import { FundTransferService } from "../fund-transfer/fund-transfer.service";
 import { UserServices } from "../user/user.service";
 import { AiToolDeclaration, AiToolSchema } from "./providers/ai-provider.interface";
+import { FollowUpService } from "./followup/followup.service";
+import {
+  FOLLOWUP_CHAT_SYNC_BATCHES,
+  FOLLOWUP_CHAT_SYNC_BUDGET_MS,
+  FOLLOWUP_MAX_PAGE_SIZE,
+} from "./followup/followup.constant";
 import { createLeadValidationSchema } from "../lead/lead.validation";
 import { ExtraLeaveType, HalfDaySession, LeaveStatus, LeaveType } from "../leave/leave.constant";
 import { createClientValidationSchema } from "../clients/client.validation";
@@ -271,6 +277,12 @@ const followUpCalendarArgs = z.object({
 });
 
 const limitSchema = { type: "integer", minimum: 1, maximum: MAX_TOOL_RECORDS } as const;
+
+const followUpRecommendationArgs = z.object({
+  page: z.number().int().min(1).optional(),
+  limit: z.number().int().min(1).max(FOLLOWUP_MAX_PAGE_SIZE).optional(),
+});
+const leadDetailArgs = z.object({ leadId: objectId });
 
 const compactSalary = (salary: unknown): Json => {
   const s = toPlain(salary);
@@ -1453,6 +1465,60 @@ const AI_TOOLS: AiTool[] = [
     },
   },
   {
+    name: "followup_recommendations",
+    description:
+      "Which leads should be followed up NOW, most important first, based on the sales notes of all open " +
+      "leads, their scheduled next contact, stage and priority. THE tool for 'kake follow up dibo', 'which " +
+      "clients need a follow-up' and 'read the lead notes' questions. Each lead has why it is due " +
+      "(scheduled_date, date_from_notes or no_recent_activity), the client's state, reason and suggested " +
+      "next action. totalDue is the real number of due leads; use 'page' for the next ones. If " +
+      "notYetAnalyzed is above 0, the notes of that many leads are not analyzed yet, so the list can be " +
+      "incomplete. For how to follow up one lead, call lead_followup_detail.",
+    parameters: {
+      type: "object",
+      properties: {
+        page: { type: "integer", minimum: 1, description: "Default 1." },
+        limit: { type: "integer", minimum: 1, maximum: FOLLOWUP_MAX_PAGE_SIZE },
+      },
+    },
+    allowedRoles: SALES_ROLES,
+    run: async (raw) => {
+      const args = followUpRecommendationArgs.parse(raw ?? {});
+      // Pick up a few new or changed notes first. Not on later pages, so the ranking stays stable.
+      const sync =
+        (args.page ?? 1) === 1
+          ? await FollowUpService.syncInsights({
+              maxBatches: FOLLOWUP_CHAT_SYNC_BATCHES,
+              budgetMs: FOLLOWUP_CHAT_SYNC_BUDGET_MS,
+            })
+          : undefined;
+      const result = await FollowUpService.getRecommendations(args);
+      return {
+        ...(sync?.stoppedBy
+          ? { warning: "New notes could not be analyzed right now (AI service limit or error)." }
+          : {}),
+        ...result,
+      };
+    },
+  },
+  {
+    name: "lead_followup_detail",
+    description:
+      "All recent notes of ONE lead with its requirement, status and follow-up dates. Call it before " +
+      "advising HOW to follow up a lead or writing a follow-up message. Get leadId from " +
+      "followup_recommendations or search_leads; if several leads match, ask which one.",
+    parameters: {
+      type: "object",
+      properties: { leadId: { type: "string", description: "24-char lead id" } },
+      required: ["leadId"],
+    },
+    allowedRoles: SALES_ROLES,
+    run: async (raw) => {
+      const { leadId } = leadDetailArgs.parse(raw ?? {});
+      return FollowUpService.getLeadDetail(leadId);
+    },
+  },
+  {
     name: "dashboard_overview",
     description:
       "The same role-scoped overview the user sees on the dashboard home page (key numbers for their role).",
@@ -1857,7 +1923,7 @@ const AI_TOOLS: AiTool[] = [
         type: {
           type: "string",
           description:
-            "DEPOSIT, LOAN_RECEIVED, LOAN_REPAYMENT, TRANSFER_IN, TRANSFER_OUT, SALARY, EXPENSE, PROJECT_PAYMENT",
+            "DEPOSIT, LOAN_RECEIVED, LOAN_REPAYMENT, TRANSFER_IN, TRANSFER_OUT, SALARY, COMMISSION, EXPENSE, PROJECT_PAYMENT",
         },
         search: { type: "string", description: "Keyword in the note." },
         limit: limitSchema,

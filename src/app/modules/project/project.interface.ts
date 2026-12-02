@@ -92,6 +92,10 @@ export interface IProject {
 
     budget?: number;
 
+    // Staff member who gets a commission (e.g. for referring the project)
+    commissionUser?: Types.ObjectId | null;
+    commissionPercentage?: number;
+
     startDate: Date;
     endDate?: Date;
 

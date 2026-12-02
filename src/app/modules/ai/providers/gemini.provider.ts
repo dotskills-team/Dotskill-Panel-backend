@@ -128,14 +128,18 @@ export class GeminiProvider implements AiProvider {
 
   private async chatWithModel(
     modelName: string,
-    { system, messages, tools }: AiChatRequest,
+    { system, messages, tools, json }: AiChatRequest,
   ): Promise<AiProviderResponse> {
     const model = this.genAI.getGenerativeModel(
       {
         model: modelName,
         systemInstruction: system,
         // Low temperature: this assistant reports business data, so it must not get "creative".
-        generationConfig: { maxOutputTokens: AI_MAX_OUTPUT_TOKENS, temperature: 0.1 },
+        generationConfig: {
+          maxOutputTokens: AI_MAX_OUTPUT_TOKENS,
+          temperature: 0.1,
+          ...(json ? { responseMimeType: "application/json" } : {}),
+        },
         ...(tools.length ? { tools: [{ functionDeclarations: toGeminiTools(tools) }] } : {}),
       },
       { timeout: REQUEST_TIMEOUT_MS },
