@@ -49,6 +49,9 @@ router.get(
   ProjectControllers.getMyAssignedProjects,
 );
 
+// Any logged-in staff member, own commissions only. Must stay above "/:id".
+router.get("/my-commissions", checkAuth(), ProjectControllers.getMyCommissions);
+
 router.get(
   "/:id",
   checkAuth(

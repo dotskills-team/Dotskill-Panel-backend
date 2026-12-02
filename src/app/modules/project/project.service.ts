@@ -10,6 +10,12 @@ import {
   computePaymentSummary,
   RECEIVED_PAYMENT_STATUSES,
 } from "./project.payment.utils";
+import { computeCommissionLedger } from "./project.commission.utils";
+import { CommissionPayment } from "../commission/commission.model";
+import {
+  getPaidCommissionByProject,
+  hasPaidCommission,
+} from "../commission/commission.query";
 import { QueryBuilder } from "../../utils/QueryBuilder";
 import { projectSearchableFields } from "./project.constants";
 import { Client } from "../clients/client.model";
@@ -211,10 +217,78 @@ const validatePayments = async (
   }
 };
 
+/**
+ * Works out which commission fields to save. Returns {} when the request does not
+ * touch the commission. The staff member and the percentage always go together.
+ */
+const resolveCommission = async (
+  payload: Partial<IProject>,
+  existing?: Pick<IProject, "_id" | "commissionUser" | "commissionPercentage">,
+): Promise<Partial<IProject>> => {
+  const { commissionUser, commissionPercentage } = payload;
+
+  if (commissionUser === undefined && commissionPercentage === undefined) {
+    return {};
+  }
+
+  const currentUserId = existing?.commissionUser?.toString() ?? "";
+  const userId =
+    commissionUser === undefined ? currentUserId : String(commissionUser ?? "");
+
+  // Money already paid belongs to this staff member, so it cannot be moved or dropped
+  if (currentUserId && userId !== currentUserId && existing?._id) {
+    if (await hasPaidCommission(existing._id)) {
+      throw new AppError(
+        httpStatus.BAD_REQUEST,
+        "Commission has already been paid for this project. Reverse those payments before changing the staff member.",
+      );
+    }
+  }
+
+  if (!userId) {
+    if (commissionUser === undefined && Number(commissionPercentage) > 0) {
+      throw new AppError(
+        httpStatus.BAD_REQUEST,
+        "Select a staff member for the commission.",
+      );
+    }
+    return { commissionUser: null, commissionPercentage: 0 };
+  }
+
+  const percentage = Number(
+    commissionPercentage ?? existing?.commissionPercentage ?? 0,
+  );
+
+  if (!(percentage > 0)) {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      "Commission percentage must be greater than 0.",
+    );
+  }
+
+  // Checked only on change, so a staff member who has since left does not block other edits
+  if (userId !== currentUserId) {
+    const user = await assertUserExists(userId, "Commission staff ID");
+
+    if (user.isDeleted) {
+      throw new AppError(
+        httpStatus.BAD_REQUEST,
+        "Commission staff does not exist.",
+      );
+    }
+  }
+
+  return { commissionUser: toObjectId(userId), commissionPercentage: percentage };
+};
+
 const populateOptions = [
   {
     path: "client",
     select: "firstName lastName email phone",
+  },
+  {
+    path: "commissionUser",
+    select: "firstName lastName email",
   },
   {
     path: "projectManager",
@@ -246,9 +320,9 @@ const MANAGER_HIDDEN_FIELDS = PROJECT_VALUE_HIDDEN_SELECT;
 // Query keys a manager must not use to probe money data
 const MANAGER_BLOCKED_QUERY_KEYS: string[] = [...PROJECT_VALUE_FIELDS, "fields"];
 
-// Payment populate is pointless without payments
+// Paths a manager cannot receive must not be populated either
 const managerPopulateOptions = populateOptions.filter(
-  (o) => o.path !== "payments.financialAccountId",
+  (o) => !["payments.financialAccountId", "commissionUser"].includes(o.path),
 );
 
 // Hide money-related fields from developers
@@ -645,6 +719,8 @@ const createProject = async (
 
   await validatePayments(payload.payments ?? []);
 
+  const commission = await resolveCommission(payload);
+
   // -----------------------------
   // Transaction
   // -----------------------------
@@ -663,6 +739,7 @@ const createProject = async (
 
       const sanitizedPayload = {
         ...payload,
+        ...commission,
         payments: cleanPayments,
         // Payment figures are always derived from the payments and budget
         ...computePaymentSummary(cleanPayments ?? [], payload.budget),
@@ -737,6 +814,8 @@ const updateProject = async (
     );
   }
 
+  const commission = await resolveCommission(payload, existingProject);
+
   const currentProject =
     payload.priority !== undefined
       ? await Project.findById(projectId).select("priority")
@@ -748,8 +827,13 @@ const updateProject = async (
     deletedAt,
     deletedBy,
     paymentStatus: _ignoredPaymentStatus,
-    ...safePayload
+    commissionUser: _rawCommissionUser,
+    commissionPercentage: _rawCommissionPercentage,
+    ...otherPayload
   } = payload;
+
+  // Commission fields are saved only in their checked form
+  const safePayload: Partial<IProject> = { ...otherPayload, ...commission };
 
   if (safePayload.payments !== undefined) {
     safePayload.payments = sanitizePayments(safePayload.payments as IPayment[]);
@@ -1332,6 +1416,65 @@ const getMyAssignedProjects = async (
 };
 
 /**
+ * Commissions of the logged-in staff member. Deliberately returns only the commission
+ * figures: no project value, payment lines or accounts.
+ */
+const getMyCommissions = async (decodedToken: JwtPayload) => {
+  assertValidObjectId(decodedToken.userId, "User ID");
+
+  const userId = toObjectId(decodedToken.userId);
+  const paidProjectIds = await CommissionPayment.distinct("project", {
+    user: userId,
+    isReversed: false,
+  });
+
+  // A trashed project stays visible only while this person has been paid for it
+  const projects = await Project.find({
+    commissionUser: userId,
+    $or: [{ isDeleted: false }, { _id: { $in: paidProjectIds } }],
+  })
+    .select("name status startDate client budget payments commissionPercentage isDeleted")
+    .populate({ path: "client", select: "firstName lastName" })
+    .sort({ startDate: -1 })
+    .lean();
+
+  const paidMap = await getPaidCommissionByProject(
+    projects.map((project) => project._id as Types.ObjectId),
+  );
+
+  const data = projects.map((project) => {
+    const client = project.client as unknown as {
+      firstName?: string;
+      lastName?: string;
+    } | null;
+
+    return {
+      _id: project._id,
+      name: project.name,
+      status: project.status,
+      startDate: project.startDate,
+      clientName: [client?.firstName, client?.lastName].filter(Boolean).join(" "),
+      commissionPercentage: project.commissionPercentage ?? 0,
+      ...computeCommissionLedger(project, paidMap.get(String(project._id))),
+    };
+  });
+
+  const sum = (key: "commissionAmount" | "earnedAmount" | "paidAmount" | "dueAmount") =>
+    Math.round(data.reduce((total, row) => total + row[key], 0) * 100) / 100;
+
+  return {
+    data,
+    stats: {
+      totalProjects: data.length,
+      totalCommission: sum("commissionAmount"),
+      totalEarned: sum("earnedAmount"),
+      totalPaid: sum("paidAmount"),
+      totalDue: sum("dueAmount"),
+    },
+  };
+};
+
+/**
  * Get Project By ID
  */
 // const getProjectById = async (
@@ -1773,6 +1916,13 @@ const permanentlyDeleteProject = async (
     );
   }
 
+  if (await hasPaidCommission(projectId)) {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      "Commission has been paid for this project. Reverse those payments before deleting it permanently.",
+    );
+  }
+
   const deletedPriority = project.priority;
 
   await Project.findByIdAndDelete(projectId);
@@ -1797,5 +1947,5 @@ export const ProjectServices = {
   sendProjectInvoice,
   permanentlyDeleteProject,
   getMyAssignedProjects,
-
+  getMyCommissions,
 };

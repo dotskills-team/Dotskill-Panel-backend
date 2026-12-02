@@ -122,6 +122,18 @@ export const createProjectValidationSchema = z.object({
     .string()
     .optional(),
 
+  // null removes the commission
+  commissionUser: z
+    .string()
+    .nullable()
+    .optional(),
+
+  commissionPercentage: z
+    .number()
+    .min(0, "Commission percentage cannot be negative")
+    .max(100, "Commission percentage cannot exceed 100")
+    .optional(),
+
   technologies: z
     .array(z.string())
     .min(1, "At least one technology is required"),
