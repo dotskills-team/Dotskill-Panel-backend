@@ -89,7 +89,6 @@ export const updatePolicyZodSchema = z.object({
   publicHolidays: z
     .array(z.object({ date: dayString, name: z.string().trim().min(1).max(100) }))
     .optional(),
-  minAdvanceNoticeDays: z.number().int().min(0).max(60).optional(),
   allowPastDateRequestsAdminOnly: z.boolean().optional(),
   yearEndRule: z.nativeEnum(YearEndRule).optional(),
   carryForwardMax: z.number().min(0).max(365).optional(),

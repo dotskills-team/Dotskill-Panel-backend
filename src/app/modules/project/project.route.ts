@@ -6,6 +6,7 @@ import { validateRequest } from "../../middlewares/validateRequest";
 import {
   createProjectValidationSchema,
   sendInvoiceValidationSchema,
+  updateProjectStatusValidationSchema,
   updateProjectValidationSchema,
 } from "./project.validation";
 import { Role } from "../user/user.interface";
@@ -45,22 +46,22 @@ router.get(
 
 router.get(
   "/my-projects",
-  checkAuth(Role.DEVELOPER),
+  checkAuth(),
   ProjectControllers.getMyAssignedProjects,
 );
 
 // Any logged-in staff member, own commissions only. Must stay above "/:id".
 router.get("/my-commissions", checkAuth(), ProjectControllers.getMyCommissions);
 
-router.get(
-  "/:id",
-  checkAuth(
-    Role.SUPER_ADMIN,
-    Role.ADMIN,
-    Role.MANAGER,
-    Role.DEVELOPER,
-  ),
-  ProjectControllers.getProjectById,
+// Any logged-in staff; the service limits non-managers to assigned projects
+router.get("/:id", checkAuth(), ProjectControllers.getProjectById);
+
+// Any logged-in staff; the service limits non-managers to assigned projects
+router.patch(
+  "/:id/status",
+  checkAuth(),
+  validateRequest(updateProjectStatusValidationSchema),
+  ProjectControllers.updateProjectStatus,
 );
 
 router.patch(
@@ -106,12 +107,6 @@ router.delete(
     Role.ADMIN,
   ),
   ProjectControllers.permanentDeleteProject,
-);
-
-router.get(
-  "/my-projects",
-  checkAuth(Role.DEVELOPER, Role.MANAGER),
-  ProjectControllers.getMyAssignedProjects,
 );
 
 
