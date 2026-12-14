@@ -140,7 +140,6 @@ const leavePolicySchema = new Schema<ILeavePolicy>(
         name: { type: String, required: true, trim: true },
       },
     ],
-    minAdvanceNoticeDays: { type: Number, default: DEFAULT_POLICY.minAdvanceNoticeDays, min: 0 },
     allowPastDateRequestsAdminOnly: { type: Boolean, default: true },
     yearEndRule: {
       type: String,

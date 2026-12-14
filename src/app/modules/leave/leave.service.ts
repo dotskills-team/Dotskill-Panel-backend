@@ -170,7 +170,7 @@ const buildRequestData = (input: RequestInput, policy: PolicyForDays): BuiltRequ
   };
 };
 
-/** Past dates are admin-only (policy) and a minimum advance notice applies to planned leave. */
+/** Past dates are admin-only (policy). */
 const assertTiming = (
   data: BuiltRequest,
   actor: LeaveActor,
@@ -182,17 +182,6 @@ const assertTiming = (
   if (isPast) {
     if (policy.allowPastDateRequestsAdminOnly && !isAdminRole(actor.role)) {
       throw new AppError(400, "Past dates can only be added by an admin");
-    }
-    return;
-  }
-
-  if (!LEAVE_TYPE_RULES[data.leaveType].noticeExempt) {
-    const noticeDays = diffInDays(today, data.startDate);
-    if (noticeDays < policy.minAdvanceNoticeDays) {
-      throw new AppError(
-        400,
-        `Please apply at least ${policy.minAdvanceNoticeDays} day(s) in advance`,
-      );
     }
   }
 };

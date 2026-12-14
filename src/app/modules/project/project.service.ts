@@ -4,7 +4,13 @@ import { JwtPayload } from "jsonwebtoken";
 import { sendMail } from "../../utils/mailer";
 import AppError from "../../errorHelpers/appError";
 import { User } from "../user/user.model";
-import { IPayment, IProject, PaymentStatus, ProjectPaymentState } from "./project.interface";
+import {
+  IPayment,
+  IProject,
+  PaymentStatus,
+  ProjectPaymentState,
+  ProjectStatus,
+} from "./project.interface";
 import { Project } from "./project.model";
 import {
   computePaymentSummary,
@@ -712,7 +718,7 @@ const createProject = async (
   if (payload.developers?.length) {
     await Promise.all(
       payload.developers.map((developer) =>
-        assertUserExists(developer.toString(), "Developer ID"),
+        assertUserExists(developer.toString(), "Assigned member ID"),
       ),
     );
   }
@@ -802,7 +808,7 @@ const updateProject = async (
   if (payload.developers?.length) {
     await Promise.all(
       payload.developers.map((developer) =>
-        assertUserExists(developer.toString(), "Developer ID"),
+        assertUserExists(developer.toString(), "Assigned member ID"),
       ),
     );
   }
@@ -1475,6 +1481,40 @@ const getMyCommissions = async (decodedToken: JwtPayload) => {
 };
 
 /**
+ * Changes only the status. Managers and admins may change any project,
+ * everyone else only the projects they are assigned to.
+ */
+const updateProjectStatus = async (
+  projectId: string,
+  status: ProjectStatus,
+  decodedToken: JwtPayload,
+) => {
+  assertValidObjectId(projectId, "Project ID");
+
+  const { role, userId } = decodedToken;
+  const canChangeAny =
+    role === Role.SUPER_ADMIN || role === Role.ADMIN || role === Role.MANAGER;
+
+  const filter: Record<string, unknown> = { _id: projectId, isDeleted: false };
+  if (!canChangeAny) {
+    assertValidObjectId(userId, "User ID");
+    filter.developers = toObjectId(userId);
+  }
+
+  const project = await Project.findOneAndUpdate(
+    filter,
+    { status },
+    { new: true, runValidators: true },
+  ).select("name status");
+
+  if (!project) {
+    throw new AppError(httpStatus.NOT_FOUND, "Project not found.");
+  }
+
+  return { data: { _id: project._id, name: project.name, status: project.status } };
+};
+
+/**
  * Get Project By ID
  */
 // const getProjectById = async (
@@ -1512,24 +1552,24 @@ const getProjectById = async (
     return { data: sanitizeProjectForRole(managerProject, decodedToken.role) };
   }
 
-  // Developers may only open projects they are assigned to
-  if (decodedToken?.role === Role.DEVELOPER) {
+  // Everyone below manager may only open projects they are assigned to
+  if (decodedToken?.role !== Role.SUPER_ADMIN && decodedToken?.role !== Role.ADMIN) {
     assertValidObjectId(projectId, "Project ID");
-    assertValidObjectId(decodedToken.userId, "User ID");
+    assertValidObjectId(decodedToken?.userId, "User ID");
 
-    const developerProject = await Project.findOne({
+    const assignedProject = await Project.findOne({
       _id: projectId,
-      developers: toObjectId(decodedToken.userId),
+      developers: toObjectId(decodedToken!.userId),
       isDeleted: false,
     })
       .select(DEVELOPER_HIDDEN_FIELDS)
       .populate(developerPopulateOptions);
 
-    if (!developerProject) {
+    if (!assignedProject) {
       throw new AppError(httpStatus.NOT_FOUND, "Project not found.");
     }
 
-    return { data: sanitizeProjectForRole(developerProject, decodedToken.role) };
+    return { data: sanitizeProjectForRole(assignedProject, decodedToken!.role) };
   }
 
   const project = await assertProjectExists(projectId);
@@ -1942,6 +1982,7 @@ export const ProjectServices = {
   getDeletedProjects,
   getProjectById,
   updateProject,
+  updateProjectStatus,
   softDeleteProject,
   restoreProject,
   sendProjectInvoice,

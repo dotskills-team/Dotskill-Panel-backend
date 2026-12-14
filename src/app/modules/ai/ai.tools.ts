@@ -700,7 +700,7 @@ const projectFieldProperties = {
   type: { type: "string", enum: Object.values(ProjectType) },
   client: { type: "string", description: "24-char client id (from search_clients)" },
   projectManager: { type: "string", description: "24-char user id (from find_staff)" },
-  developers: { type: "array", items: { type: "string" }, description: "24-char user ids" },
+  developers: { type: "array", items: { type: "string" }, description: "Assigned members (any role): 24-char user ids" },
   budget: { type: "number", minimum: 0, description: "Admins only; ignored for managers" },
   startDate: { type: "string", description: "YYYY-MM-DD" },
   endDate: { type: "string", description: "YYYY-MM-DD" },

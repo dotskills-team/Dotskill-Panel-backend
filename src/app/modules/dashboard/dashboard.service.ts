@@ -540,7 +540,7 @@ const buildManager = async (actor: FinanceActor, range: DashboardRange): Promise
     kpis: [
       { key: "allProjects", label: "All projects", value: projects.length, format: "number", hint: `${active.length} active · as of today`, tone: "indigo" },
       { key: "overdue", label: "Overdue projects", value: overdue, format: "number", hint: "Past their end date and still active", tone: "rose" },
-      { key: "team", label: "Developers assigned", value: developers.size, format: "number", hint: "Unique developers across all projects", tone: "blue" },
+      { key: "team", label: "Members assigned", value: developers.size, format: "number", hint: "Unique members across all projects", tone: "blue" },
       { key: "openLeads", label: "Open leads", value: openLeads, format: "number", hint: "Leads not won or lost", tone: "sky" },
       { key: "expenses", label: "My expenses", value: expPeriod.total, format: "currency", hint: `${expPeriod.count} recorded in the period`, tone: "rose" },
       { key: "myBalance", label: "My accounts", value: myBalance, format: "currency", hint: "Balance on accounts you own", tone: "teal" },

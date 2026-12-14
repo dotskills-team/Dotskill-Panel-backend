@@ -71,18 +71,16 @@ export const LEAVE_TYPE_RULES: Record<
     countsDays: boolean;
     /** Single-day entries (startDate === endDate). */
     singleDay: boolean;
-    /** Skips the minimum advance-notice rule (cannot be planned ahead). */
-    noticeExempt: boolean;
   }
 > = {
-  [LeaveType.CASUAL]: { deductsBalance: true, countsDays: true, singleDay: false, noticeExempt: false },
-  [LeaveType.SICK]: { deductsBalance: true, countsDays: true, singleDay: false, noticeExempt: true },
-  [LeaveType.ANNUAL]: { deductsBalance: true, countsDays: true, singleDay: false, noticeExempt: false },
-  [LeaveType.EMERGENCY]: { deductsBalance: true, countsDays: true, singleDay: false, noticeExempt: true },
-  [LeaveType.UNPAID]: { deductsBalance: false, countsDays: true, singleDay: false, noticeExempt: false },
-  [LeaveType.EARLY_LEAVE]: { deductsBalance: false, countsDays: false, singleDay: true, noticeExempt: true },
-  [LeaveType.LATE_ARRIVAL]: { deductsBalance: false, countsDays: false, singleDay: true, noticeExempt: true },
-  [LeaveType.HALF_DAY]: { deductsBalance: true, countsDays: true, singleDay: true, noticeExempt: false },
+  [LeaveType.CASUAL]: { deductsBalance: true, countsDays: true, singleDay: false },
+  [LeaveType.SICK]: { deductsBalance: true, countsDays: true, singleDay: false },
+  [LeaveType.ANNUAL]: { deductsBalance: true, countsDays: true, singleDay: false },
+  [LeaveType.EMERGENCY]: { deductsBalance: true, countsDays: true, singleDay: false },
+  [LeaveType.UNPAID]: { deductsBalance: false, countsDays: true, singleDay: false },
+  [LeaveType.EARLY_LEAVE]: { deductsBalance: false, countsDays: false, singleDay: true },
+  [LeaveType.LATE_ARRIVAL]: { deductsBalance: false, countsDays: false, singleDay: true },
+  [LeaveType.HALF_DAY]: { deductsBalance: true, countsDays: true, singleDay: true },
 };
 
 export const LEAVE_TYPE_LABELS: Record<string, string> = {
@@ -112,7 +110,6 @@ export const DEFAULT_POLICY = {
   staffQuotaOverrides: [] as { staff: string; quota: number }[],
   weeklyOffDays: [5], // 0 = Sunday ... 6 = Saturday; Friday by default
   publicHolidays: [] as { date: string; name: string }[],
-  minAdvanceNoticeDays: 1,
   allowPastDateRequestsAdminOnly: true,
   yearEndRule: YearEndRule.RESET,
   carryForwardMax: 0,

@@ -191,6 +191,14 @@ export const createProjectValidationSchema = z.object({
 
 export const updateProjectValidationSchema = createProjectValidationSchema.partial();
 
+export const updateProjectStatusValidationSchema = z
+  .object({
+    status: z.enum(projectStatusValues, {
+      errorMap: () => ({ message: "Invalid project status" }),
+    }),
+  })
+  .strict();
+
 export const sendInvoiceValidationSchema = z.object({
     pdfBase64: z.string().min(1, "PDF data is required"),
 });

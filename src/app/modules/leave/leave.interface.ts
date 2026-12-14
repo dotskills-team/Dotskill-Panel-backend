@@ -89,7 +89,6 @@ export interface ILeavePolicy {
   staffQuotaOverrides: { staff: Types.ObjectId; quota: number }[];
   weeklyOffDays: number[];
   publicHolidays: { date: string; name: string }[];
-  minAdvanceNoticeDays: number;
   allowPastDateRequestsAdminOnly: boolean;
   yearEndRule: YearEndRule;
   carryForwardMax: number;

@@ -42,6 +42,23 @@ const updateProject = catchAsync(
     },
 );
 
+const updateProjectStatus = catchAsync(
+    async (req: Request, res: Response, _next: NextFunction) => {
+        const result = await ProjectServices.updateProjectStatus(
+            req.params.id as string,
+            req.body.status,
+            req.user as JwtPayload,
+        );
+
+        sendResponse(res, {
+            statusCode: httpStatus.OK,
+            success: true,
+            message: "Project status updated successfully.",
+            data: result.data,
+        });
+    },
+);
+
 const getProjects = catchAsync(
     async (req: Request, res: Response, _next: NextFunction) => {
         const result = await ProjectServices.getProjects(
@@ -237,6 +254,7 @@ export const ProjectControllers = {
     getDeletedProjects,
     getProjectById,
     updateProject,
+    updateProjectStatus,
     softDeleteProject,
     restoreProject,
     sendProjectInvoice,
