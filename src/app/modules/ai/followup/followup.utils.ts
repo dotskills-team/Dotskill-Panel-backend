@@ -27,8 +27,7 @@ export interface FollowUpNote {
 
 export interface FollowUpLead {
   _id: unknown;
-  firstName?: string;
-  lastName?: string;
+  name?: string;
   phone?: string;
   company?: string;
   status: LeadStatus;

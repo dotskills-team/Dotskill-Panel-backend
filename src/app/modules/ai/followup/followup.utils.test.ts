@@ -16,8 +16,7 @@ const at = (value: string) => new Date(`${value}T06:00:00Z`);
 
 const lead = (extra: Partial<FollowUpLead> = {}): FollowUpLead => ({
   _id: "1",
-  firstName: "Demo",
-  lastName: "Lead",
+  name: "Demo Lead",
   phone: "01700000000",
   status: LeadStatus.CONTACTED,
   priority: LeadPriority.MEDIUM,

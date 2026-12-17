@@ -51,20 +51,13 @@ const noteSchema = new Schema<INote>(
 
 const leadSchema = new Schema<ILead>(
   {
-    firstName: {
+    name: {
       type: String,
       required: true,
       trim: true,
       minlength: 2,
-      maxlength: 50,
-    },
-
-    lastName: {
-      type: String,
-      required: true,
-      trim: true,
-      minlength: 2,
-      maxlength: 50,
+      maxlength: 100,
+      index: true,
     },
 
     email: {
@@ -349,7 +342,7 @@ const leadSchema = new Schema<ILead>(
 );
 
 leadSchema.virtual("fullName").get(function (this: ILead) {
-  return `${this.firstName} ${this.lastName}`;
+  return this.name;
 });
 
 leadSchema.set("toJSON", { virtuals: true });

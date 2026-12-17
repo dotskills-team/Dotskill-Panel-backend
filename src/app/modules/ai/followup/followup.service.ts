@@ -131,7 +131,7 @@ const syncInsights = async (options: {
 };
 
 const fullName = (lead: FollowUpLead) =>
-  [lead.firstName, lead.lastName].filter(Boolean).join(" ");
+  lead.name ?? "";
 
 /** One page of the open leads that should be followed up today, most important first. */
 const getRecommendations = async (options: { page?: number; limit?: number }) => {

@@ -35,12 +35,11 @@ const nameSchema = (fieldName: string) =>
     .string({ invalid_type_error: `${fieldName} must be a string.` })
     .trim()
     .min(2, { message: `${fieldName} must be at least 2 characters long.` })
-    .max(50, { message: `${fieldName} cannot exceed 50 characters.` });
+    .max(100, { message: `${fieldName} cannot exceed 100 characters.` });
 
 export const createLeadValidationSchema = z
   .object({
-    firstName: nameSchema("First name"),
-    lastName: nameSchema("Last name"),
+    name: nameSchema("Name"),
 
     email: z
       .string()
@@ -127,8 +126,7 @@ export const createLeadValidationSchema = z
 
 export const updateLeadValidationSchema = z
   .object({
-    firstName: nameSchema("First name").optional(),
-    lastName: nameSchema("Last name").optional(),
+    name: nameSchema("Name").optional(),
 
     email: z
       .string()

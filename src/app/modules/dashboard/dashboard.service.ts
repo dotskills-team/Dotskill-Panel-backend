@@ -628,7 +628,7 @@ const buildLeadFocused = async (actor: FinanceActor): Promise<Body> => {
       { $group: { _id: "$status", count: { $sum: 1 } } },
     ]) as Promise<Array<{ _id: string; count: number }>>,
     monthlyCounts(Client, "createdAt", { isDeleted: { $ne: true } }),
-    Lead.find(leadMatch).sort({ createdAt: -1 }).limit(6).select("firstName lastName company status createdAt").lean(),
+    Lead.find(leadMatch).sort({ createdAt: -1 }).limit(6).select("name company status createdAt").lean(),
     expensesSince(monthStart(), uid),
     myAccountsBalance(uid),
   ]);
@@ -676,7 +676,7 @@ const buildLeadFocused = async (actor: FinanceActor): Promise<Body> => {
         key: "recentLeads",
         title: "Recent leads",
         rows: recentLeads.map((l) => ({
-          primary: `${l.firstName} ${l.lastName}`.trim(),
+          primary: l.name,
           secondary: l.company || "No company",
           badge: pretty(String(l.status)),
           date: formatDay(l.createdAt),

@@ -263,7 +263,7 @@ const sanitizeQuery = (query: Record<string, string>) => {
 const populateOptions = [
   {
     path: "leadId",
-    select: "firstName lastName company phone email source status",
+    select: "name company phone email source status",
   },
   {
     path: "accountManager",

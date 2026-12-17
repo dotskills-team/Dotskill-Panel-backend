@@ -1,6 +1,5 @@
 export const leadSearchableFields = [
-  "firstName",
-  "lastName",
+  "name",
   "email",
   "phone",
   "company",
