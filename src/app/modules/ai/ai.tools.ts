@@ -548,8 +548,7 @@ const updateLeadArgs = leadFieldsSchema
   .strict();
 
 const leadFieldProperties = {
-  firstName: { type: "string", description: "2-50 chars" },
-  lastName: { type: "string", description: "2-50 chars" },
+  name: { type: "string", description: "Full name of the lead, 2-100 chars" },
   phone: { type: "string", description: "Primary phone number (must be unique)" },
   source: { type: "string", enum: Object.values(LeadSource) },
   email: { type: "string" },
@@ -585,13 +584,13 @@ const AI_WRITE_TOOLS: AiTool[] = [
   {
     name: "create_lead",
     description:
-      "Create a new sales lead. Required: firstName, lastName, phone, source. Everything else is optional. " +
+      "Create a new sales lead. Required: name, phone, source. Everything else is optional. " +
       "Only call it when the user clearly asked to create a lead and gave the required values; never invent " +
       "values. The lead is recorded as created by the logged-in user. Returns the created lead.",
     parameters: {
       type: "object",
       properties: leadFieldProperties,
-      required: ["firstName", "lastName", "phone", "source"],
+      required: ["name", "phone", "source"],
     },
     allowedRoles: LEAD_WRITE_ROLES,
     run: async (raw, actor) => {

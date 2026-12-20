@@ -177,27 +177,14 @@ export const normalizeEmail = (email?: string) => {
   return email.trim().toLowerCase();
 };
 
-const splitName = (row: Partial<IImportedLeadRow>) => {
-  if (row.firstName && row.lastName) {
-    return {
-      firstName: row.firstName,
-      lastName: row.lastName,
-    };
-  }
+// Single `name` column wins; old files with separate first/last name columns still import.
+const resolveName = (row: Partial<IImportedLeadRow>) => {
+  if (row.fullName) return row.fullName.trim();
 
-  if (row.fullName) {
-    const parts = row.fullName.trim().split(/\s+/);
-
-    return {
-      firstName: parts.shift() || "Unknown",
-      lastName: parts.join(" ") || "-",
-    };
-  }
-
-  return {
-    firstName: row.firstName || "Unknown",
-    lastName: row.lastName || "-",
-  };
+  return [row.firstName, row.lastName]
+    .filter(Boolean)
+    .join(" ")
+    .trim();
 };
 
 const normalizeSource = (value?: string): LeadSource => {
@@ -236,11 +223,8 @@ const normalizePriority = (value?: string): LeadPriority => {
 export const prepareLead = (
   row: Partial<IImportedLeadRow>,
 ): Partial<ILead> => {
-  const { firstName, lastName } = splitName(row);
-
   return {
-    firstName,
-    lastName,
+    name: resolveName(row),
     email: normalizeEmail(row.email),
     phone: normalizePhone(row.phone) || "",
     alternatePhone: normalizePhone(row.alternatePhone),
@@ -287,12 +271,8 @@ export const validateImportedLead = (
     errors.push("Phone is required.");
   }
 
-  if (!lead.firstName) {
-    errors.push("First name is required.");
-  }
-
-  if (!lead.lastName) {
-    errors.push("Last name is required.");
+  if (!lead.name) {
+    errors.push("Name is required.");
   }
 
   return errors;

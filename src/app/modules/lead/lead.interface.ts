@@ -84,9 +84,8 @@ export interface INote {
 
 export interface ILead {
   _id?: Types.ObjectId;
-  firstName: string;
-  lastName: string;
-  fullName?: string;
+  name: string;
+  fullName?: string; // virtual alias of `name`
   email?: string;
   phone: string;
   alternatePhone?: string;

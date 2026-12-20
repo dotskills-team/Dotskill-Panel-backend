@@ -827,9 +827,10 @@ const convertLead = async (
   industry: lead.industry,
   companySize: lead.employeeSize,
 
-  firstName: lead.firstName,
-  lastName: lead.lastName,
-  fullName: lead.fullName,
+  // Client keeps first/last name fields, so split the single lead name
+  firstName: lead.name.trim().split(/\s+/)[0],
+  lastName: lead.name.trim().split(/\s+/).slice(1).join(" "),
+  fullName: lead.name,
 
   email: lead.email,
   phone: lead.phone,
@@ -994,7 +995,7 @@ const getFollowUpCalendar = async () => {
     contactStatus: LeadContactStatus.NEXT_CONTACT,
     nextContactAt: { $exists: true, $ne: null },
   })
-    .select("firstName lastName fullName phone status contactStatus nextContactAt notes")
+    .select("name phone status contactStatus nextContactAt notes")
     .sort({ nextContactAt: 1 });
 
   const grouped = new Map<string, IFollowUpCalendarEntry["leads"]>();
@@ -1016,7 +1017,7 @@ const getFollowUpCalendar = async () => {
 
     const entry = {
       _id: lead._id.toString(),
-      fullName: lead.fullName ?? `${lead.firstName} ${lead.lastName}`,
+      fullName: lead.name,
       phone: lead.phone,
       status: lead.status,
       contactStatus: lead.contactStatus,
@@ -1047,7 +1048,7 @@ const getOpenLeadsForFollowUp = async () => {
     status: { $nin: [LeadStatus.WON, LeadStatus.LOST] },
   })
     .select(
-      "firstName lastName phone company status priority contactStatus nextContactAt requirementTitle notes createdAt",
+      "name phone company status priority contactStatus nextContactAt requirementTitle notes createdAt",
     )
     .lean();
 };
