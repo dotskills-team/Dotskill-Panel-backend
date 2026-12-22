@@ -1,4 +1,5 @@
 import { Role } from "../modules/user/user.interface";
+import { ActorLike, resolveActor } from "./permissions";
 
 /**
  * Central place for hiding project money from roles that must not see it.
@@ -38,16 +39,30 @@ export const CLIENT_VALUE_FIELDS = [
 
 const VALUE_VIEW_ROLES: string[] = [Role.SUPER_ADMIN, Role.ADMIN];
 
-/** True when the role may receive project value data. */
-export const canViewProjectValue = (role?: string | null): boolean =>
-  !!role && VALUE_VIEW_ROLES.includes(role);
+/**
+ * What the helpers accept as the caller: a bare role name (legacy callers,
+ * tests, scripts) or the request token with the permissions snapshot that
+ * checkAuth attaches. With a snapshot the decision is permission-driven
+ * (`project:value:view`, editable on the Roles page); without one the legacy
+ * system-role rule applies.
+ */
+export type ValueActor = ActorLike;
+
+/** True when the actor may receive project value data. */
+export const canViewProjectValue = (actor?: ValueActor): boolean => {
+  const { role, permissions } = resolveActor(actor);
+  if (!role) return false;
+  if (role === Role.SUPER_ADMIN) return true; // hard bypass
+  if (permissions) return permissions.includes("project:value:view");
+  return VALUE_VIEW_ROLES.includes(role);
+};
 
 /** Mongoose select string that excludes every project value field. */
 export const PROJECT_VALUE_HIDDEN_SELECT = PROJECT_VALUE_FIELDS.map((f) => `-${f}`).join(" ");
 
-/** Select string for a role: empty for admins, exclusion list for everyone else. */
-export const projectValueSelectFor = (role?: string | null): string =>
-  canViewProjectValue(role) ? "" : PROJECT_VALUE_HIDDEN_SELECT;
+/** Select string for an actor: empty for value viewers, exclusion list for everyone else. */
+export const projectValueSelectFor = (actor?: ValueActor): string =>
+  canViewProjectValue(actor) ? "" : PROJECT_VALUE_HIDDEN_SELECT;
 
 type AnyRecord = Record<string, unknown>;
 
@@ -65,40 +80,40 @@ const omitKeys = (value: unknown, keys: readonly string[]): unknown => {
   return plain;
 };
 
-/** Removes project value fields for non-admin roles. Admins get the input back untouched. */
-export const sanitizeProjectForRole = <T>(project: T, role?: string | null): T => {
-  if (canViewProjectValue(role) || project == null) return project;
+/** Removes project value fields for actors without the permission. Value viewers get the input back untouched. */
+export const sanitizeProjectForRole = <T>(project: T, actor?: ValueActor): T => {
+  if (canViewProjectValue(actor) || project == null) return project;
   return omitKeys(project, PROJECT_VALUE_FIELDS) as T;
 };
 
-export const sanitizeProjectsForRole = <T>(projects: T[] | null | undefined, role?: string | null): T[] => {
+export const sanitizeProjectsForRole = <T>(projects: T[] | null | undefined, actor?: ValueActor): T[] => {
   const list = projects ?? [];
-  if (canViewProjectValue(role)) return list;
-  return list.map((p) => sanitizeProjectForRole(p, role));
+  if (canViewProjectValue(actor)) return list;
+  return list.map((p) => sanitizeProjectForRole(p, actor));
 };
 
 /**
  * Removes money rollups from a client and from the projects embedded in it.
- * Admins get the input back untouched.
+ * Value viewers get the input back untouched.
  */
-export const sanitizeClientForRole = <T>(client: T, role?: string | null): T => {
-  if (canViewProjectValue(role) || client == null) return client;
+export const sanitizeClientForRole = <T>(client: T, actor?: ValueActor): T => {
+  if (canViewProjectValue(actor) || client == null) return client;
   const plain = omitKeys(client, CLIENT_VALUE_FIELDS) as AnyRecord;
   if (Array.isArray(plain.projects)) {
-    plain.projects = sanitizeProjectsForRole(plain.projects as unknown[], role);
+    plain.projects = sanitizeProjectsForRole(plain.projects as unknown[], actor);
   }
   return plain as T;
 };
 
-export const sanitizeClientsForRole = <T>(clients: T[] | null | undefined, role?: string | null): T[] => {
+export const sanitizeClientsForRole = <T>(clients: T[] | null | undefined, actor?: ValueActor): T[] => {
   const list = clients ?? [];
-  if (canViewProjectValue(role)) return list;
-  return list.map((c) => sanitizeClientForRole(c, role));
+  if (canViewProjectValue(actor)) return list;
+  return list.map((c) => sanitizeClientForRole(c, actor));
 };
 
-/** Drops money totals from a client stats object for non-admin roles. */
-export const sanitizeClientStatsForRole = <T extends object>(stats: T, role?: string | null): T => {
-  if (canViewProjectValue(role)) return stats;
+/** Drops money totals from a client stats object for actors without the permission. */
+export const sanitizeClientStatsForRole = <T extends object>(stats: T, actor?: ValueActor): T => {
+  if (canViewProjectValue(actor)) return stats;
   const copy: AnyRecord = { ...(stats as AnyRecord) };
   for (const key of CLIENT_VALUE_FIELDS) delete copy[key];
   return copy as T;
@@ -108,15 +123,15 @@ const fieldHit = (key: string, fields: readonly string[]): boolean =>
   fields.some((f) => key === f || key.startsWith(`${f}[`) || key.startsWith(`${f}.`));
 
 /**
- * Removes query keys that could filter, sort or project by money fields so a
- * non-admin cannot probe values through the URL. Mutates and returns the query.
+ * Removes query keys that could filter, sort or project by money fields so an
+ * actor without the permission cannot probe values through the URL. Mutates and returns the query.
  */
 export const stripValueQueryForRole = <T extends Record<string, any>>(
   query: T,
-  role: string | null | undefined,
+  actor: ValueActor,
   fields: readonly string[] = PROJECT_VALUE_FIELDS,
 ): T => {
-  if (canViewProjectValue(role)) return query;
+  if (canViewProjectValue(actor)) return query;
 
   for (const key of Object.keys(query)) {
     if (fieldHit(key, fields)) delete query[key];

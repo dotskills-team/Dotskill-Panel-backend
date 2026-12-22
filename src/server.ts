@@ -4,6 +4,7 @@ import mongoose from "mongoose";
 import app from "./app";
 import { envVars } from "./app/config/env";
 import { seedAdmin } from "./app/utils/seedAdmin";
+import { runStartupMigrations } from "./app/utils/migrations";
 import { startDomainHostingCron } from "./app/modules/domain-hosting/domain-hosting.cron";
 import { startLeaveCron } from "./app/modules/leave/leave.cron";
 let server: Server;
@@ -14,6 +15,7 @@ const startServer = async () => {
     console.log("Mongoose is connected!!!");
 
     await seedAdmin();
+    await runStartupMigrations();
 
     // Daily domain & hosting renewal reminders (in-process; see domain-hosting.cron.ts)
     startDomainHostingCron();

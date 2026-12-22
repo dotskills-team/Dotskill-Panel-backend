@@ -1,14 +1,16 @@
 import { z } from "zod";
-import { Gender, PaymentMethod, Role, UserStatus } from "./user.interface";
-import { PERMISSIONS, Permission } from "./permissions/permissions.constant";
+import { Gender, PaymentMethod, UserStatus } from "./user.interface";
 import { Types } from "mongoose";
 
-const roleValues = Object.values(Role) as [Role, ...Role[]];
 const statusValues = Object.values(UserStatus) as [UserStatus, ...UserStatus[]];
-const permissionValues = Object.values(PERMISSIONS) as [
-  Permission,
-  ...Permission[],
-];
+
+// Roles are dynamic (DB-backed Role collection, see modules/role) — the string
+// is validated for shape here and for existence in the user service.
+const dynamicRole = z
+  .string({ invalid_type_error: "Role must be a string." })
+  .trim()
+  .min(2, "Role must be at least 2 characters")
+  .max(50, "Role must be at most 50 characters");
 
 export const emailSchema = z
   .string({ invalid_type_error: "Email must be a string." })
@@ -100,11 +102,7 @@ export const createUserValidationSchema = z
       .trim()
       .max(500, { message: "Bio cannot exceed 500 characters." })
       .optional(),
-    role: z
-      .enum(roleValues, {
-        invalid_type_error: `Role must be one of: ${roleValues.join(", ")}`,
-      })
-      .optional(),
+    role: dynamicRole.optional(),
     designation: z.string().trim().max(100).optional(),
     department: z.string().trim().max(100).optional(),
     joiningDate: z.coerce.date().optional(),
@@ -121,7 +119,7 @@ export const updateUserValidationSchema = z
       .string()
 
       .optional(),
-    role: z.nativeEnum(Role).optional(),
+    role: dynamicRole.optional(),
     address: z
       .string()
       .trim()
@@ -210,10 +208,11 @@ export const changePasswordValidationSchema = z
 
 export const updateRoleValidationSchema = z
   .object({
-    role: z.enum(roleValues, {
-      required_error: "Role is required.",
-      invalid_type_error: `Role must be one of: ${roleValues.join(", ")}`,
-    }),
+    role: z
+      .string({ required_error: "Role is required." })
+      .trim()
+      .min(2, "Role must be at least 2 characters")
+      .max(50, "Role must be at most 50 characters"),
   })
   .strict();
 
@@ -226,16 +225,6 @@ export const updateStatusValidationSchema = z
   })
   .strict();
 
-export const updatePermissionsValidationSchema = z
-  .object({
-    permissions: z.array(
-      z.enum(permissionValues, {
-        invalid_type_error: "Invalid permission value.",
-      }),
-    ),
-  })
-  .strict();
-
 export type CreateUserInput = z.infer<typeof createUserValidationSchema>;
 export type UpdateUserInput = z.infer<typeof updateUserValidationSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileValidationSchema>;
@@ -244,6 +233,3 @@ export type ChangePasswordInput = z.infer<
 >;
 export type UpdateRoleInput = z.infer<typeof updateRoleValidationSchema>;
 export type UpdateStatusInput = z.infer<typeof updateStatusValidationSchema>;
-export type UpdatePermissionsInput = z.infer<
-  typeof updatePermissionsValidationSchema
->;

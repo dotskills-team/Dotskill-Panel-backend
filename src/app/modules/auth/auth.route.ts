@@ -1,7 +1,7 @@
 import express from "express";
 import { AuthControllers } from "./auth.controller";
 import { checkAuth } from "../../middlewares/checkAuth";
-import { Role } from "../user/user.interface";
+import { requirePermission } from "../../middlewares/requirePermission";
 import { validateRequest } from "../../middlewares/validateRequest";
 import { changePasswordZodSchema, forgotPasswordZodSchema, resetPasswordZodSchema } from "./auth.validation";
 const router = express.Router();
@@ -11,7 +11,7 @@ router.post("/logout", AuthControllers.logout);
 router.post("/refresh-token", AuthControllers.getNewAccessToken);
 router.post(
   "/change-password",
-  checkAuth(...Object.values(Role)),
+  checkAuth(),
   validateRequest(changePasswordZodSchema),
   AuthControllers.changePassword,
 );
@@ -28,7 +28,8 @@ router.post(
 );
 router.post(
   "/admin/change-password",
-  checkAuth(Role.ADMIN, Role.SUPER_ADMIN),
+  checkAuth(),
+  requirePermission("user:password:update"),
   AuthControllers.adminChangePassword,
 );
 

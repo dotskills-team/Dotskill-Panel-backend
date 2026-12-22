@@ -1,29 +1,46 @@
 import AppError from "../../errorHelpers/appError";
-import { AssetKind, MAX_CALENDAR_DAYS, PostStatus, SocialPlatform } from "./social-post.constant";
+import {
+  AssetKind,
+  MAX_CALENDAR_DAYS,
+  MIN_READY_ASSETS,
+  PostStatus,
+  SocialPlatform,
+} from "./social-post.constant";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-type StatusInput = {
+type ReadyInput = {
   imageReady: boolean;
   videoReady: boolean;
   contentReady: boolean;
+};
+
+/** How many of image / video / content are marked ready (0-3). */
+export const readyAssetCount = (p: ReadyInput): number =>
+  [p.imageReady, p.videoReady, p.contentReady].filter(Boolean).length;
+
+/** Enough assets are ready to publish: any MIN_READY_ASSETS of the three. */
+export const isPublishable = (p: ReadyInput): boolean =>
+  readyAssetCount(p) >= MIN_READY_ASSETS;
+
+type StatusInput = ReadyInput & {
   /** Platforms ticked in "Posted to" — the tick itself is the publish act. */
   platforms: SocialPlatform[];
 };
 
 /**
- * The one place status is decided:
- *  - all three assets ready + at least one platform in "Posted to"
+ * The one place status is decided. Any two of the three assets are enough:
+ *  - two or more ready + at least one platform in "Posted to"
  *    -> PUBLISHED (unticking every platform drops it back to READY_FOR_PUBLISH);
- *  - all three ready  -> READY_FOR_PUBLISH;
- *  - any one ready    -> IN_PROGRESS;
- *  - nothing ready    -> DRAFT.
+ *  - two or more ready -> READY_FOR_PUBLISH;
+ *  - exactly one ready -> IN_PROGRESS;
+ *  - nothing ready     -> DRAFT.
  */
 export const deriveStatus = (p: StatusInput): PostStatus => {
-  const allReady = p.imageReady && p.videoReady && p.contentReady;
-  if (allReady && p.platforms.length > 0) return PostStatus.PUBLISHED;
-  if (allReady) return PostStatus.READY_FOR_PUBLISH;
-  if (p.imageReady || p.videoReady || p.contentReady) return PostStatus.IN_PROGRESS;
+  const publishable = isPublishable(p);
+  if (publishable && p.platforms.length > 0) return PostStatus.PUBLISHED;
+  if (publishable) return PostStatus.READY_FOR_PUBLISH;
+  if (readyAssetCount(p) > 0) return PostStatus.IN_PROGRESS;
   return PostStatus.DRAFT;
 };
 

@@ -2,8 +2,8 @@ import { Router } from "express";
 import type { AnyZodObject } from "zod";
 
 import { checkAuth } from "../../middlewares/checkAuth";
+import { requirePermission } from "../../middlewares/requirePermission";
 import { validateRequest } from "../../middlewares/validateRequest";
-import { Role } from "../user/user.interface";
 
 import { KpiReportControllers } from "./kpi-report.controller";
 import {
@@ -13,42 +13,43 @@ import {
 
 const router = Router();
 
-const ADMINS = [Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER];
-const LEAD = Role.MARKETING_SALES_LEAD;
-const MEMBER = Role.SALES_MARKETING;
-
 // The service enforces ownership and the lead/admin review rules.
+const auth = checkAuth();
 
 // Owner: a report exists only for the caller's own active or closed KPI
-router.get("/me", checkAuth(LEAD, MEMBER), KpiReportControllers.getMyReport);
+router.get("/me", auth, requirePermission("kpi-report:my:view"), KpiReportControllers.getMyReport);
 
 router.put(
   "/me/:month",
-  checkAuth(LEAD, MEMBER),
+  auth,
+  requirePermission("kpi-report:my:update"),
   validateRequest(reportContentSchema as unknown as AnyZodObject),
   KpiReportControllers.saveDraft,
 );
 
 router.post(
   "/me/:month/submit",
-  checkAuth(LEAD, MEMBER),
+  auth,
+  requirePermission("kpi-report:my:update"),
   KpiReportControllers.submitReport,
 );
 
 // Fixed paths before the "/:id/..." routes
-router.get("/summary", checkAuth(...ADMINS, LEAD), KpiReportControllers.getSummary);
+router.get("/summary", auth, requirePermission("kpi-report:view"), KpiReportControllers.getSummary);
 
-router.get("/", checkAuth(...ADMINS, LEAD), KpiReportControllers.getReports);
+router.get("/", auth, requirePermission("kpi-report:view"), KpiReportControllers.getReports);
 
 router.post(
   "/:id/review",
-  checkAuth(...ADMINS, LEAD),
+  auth,
+  requirePermission("kpi-report:review"),
   KpiReportControllers.reviewReport,
 );
 
 router.post(
   "/:id/return",
-  checkAuth(...ADMINS, LEAD),
+  auth,
+  requirePermission("kpi-report:review"),
   validateRequest(returnReportValidationSchema as unknown as AnyZodObject),
   KpiReportControllers.returnReport,
 );

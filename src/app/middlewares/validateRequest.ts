@@ -1,7 +1,9 @@
 import { NextFunction, Request, Response } from "express";
-import { AnyZodObject } from "zod";
+import { ZodTypeAny } from "zod";
 
-export const validateRequest = (zodSchema: AnyZodObject) => async (req: Request, res: Response, next: NextFunction) => {
+// ZodTypeAny (not AnyZodObject) so schemas wrapped in .refine()/.transform()
+// (ZodEffects) are accepted too — only parseAsync is used here.
+export const validateRequest = (zodSchema: ZodTypeAny) => async (req: Request, res: Response, next: NextFunction) => {
    try {
     console.log("form validation request :",req.body)
       if (req.body.data) {

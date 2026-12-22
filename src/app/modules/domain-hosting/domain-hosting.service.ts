@@ -4,11 +4,11 @@ import mongoose, { Model, Types } from "mongoose";
 import { addDays, endOfDay, startOfDay } from "date-fns";
 
 import AppError from "../../errorHelpers/appError";
+import { hasPermission } from "../../utils/permissions";
 import { Client } from "../clients/client.model";
 import { Project } from "../project/project.model";
 import {
   BillingCycle,
-  CREDENTIAL_ROLES,
   DEFAULT_CURRENCY,
   EXPIRING_SOON_DAYS,
   HostingType,
@@ -42,6 +42,8 @@ import { getDaysLeft } from "./domain-hosting.utils";
 export interface DomainHostingActor {
   userId: string;
   role: string;
+  /** Permission snapshot attached by checkAuth; used by hasPermission(). */
+  permissions?: string[];
 }
 
 /* -------------------------------------------------------------------------- */
@@ -62,7 +64,9 @@ const assertObjectId = (value: string, label = "ID") => {
 const getModel = (type: TargetType): Model<any> =>
   type === TargetType.DOMAIN ? Domain : Hosting;
 
-const canSeeCredentials = (role: string) => CREDENTIAL_ROLES.includes(role);
+// domain-hosting:reveal is seeded to SUPER_ADMIN/ADMIN (the legacy CREDENTIAL_ROLES).
+const canSeeCredentials = (actor: DomainHostingActor) =>
+  hasPermission(actor, "domain-hosting:reveal");
 
 const toDate = (value?: string | null): Date | null | undefined => {
   if (value === undefined) return undefined;
@@ -203,11 +207,11 @@ const withDerivedFields = (doc: any) => ({
 });
 
 /** Domain response. Credentials are masked for admins and removed for everyone else. */
-const toPublicDomain = (doc: any, role: string) => {
+const toPublicDomain = (doc: any, actor: DomainHostingActor) => {
   const { credentials, ...rest } = doc;
   const base = withDerivedFields(rest);
 
-  if (!canSeeCredentials(role)) return base;
+  if (!canSeeCredentials(actor)) return base;
 
   const { passwordEncrypted, ...fields } = credentials ?? {};
 
@@ -222,11 +226,11 @@ const toPublicDomain = (doc: any, role: string) => {
 };
 
 /** Hosting response. Each credential row gets a masked password instead of the stored one. */
-const toPublicHosting = (doc: any, role: string) => {
+const toPublicHosting = (doc: any, actor: DomainHostingActor) => {
   const { credentials, ...rest } = doc;
   const base = withDerivedFields(rest);
 
-  if (!canSeeCredentials(role)) return base;
+  if (!canSeeCredentials(actor)) return base;
 
   return {
     ...base,
@@ -238,8 +242,8 @@ const toPublicHosting = (doc: any, role: string) => {
   };
 };
 
-const toPublicTarget = (type: TargetType, doc: any, role: string) =>
-  type === TargetType.DOMAIN ? toPublicDomain(doc, role) : toPublicHosting(doc, role);
+const toPublicTarget = (type: TargetType, doc: any, actor: DomainHostingActor) =>
+  type === TargetType.DOMAIN ? toPublicDomain(doc, actor) : toPublicHosting(doc, actor);
 
 /* -------------------------------------------------------------------------- */
 /* List / detail                                                              */
@@ -335,7 +339,7 @@ const listTargets = async (
   ]);
 
   return {
-    result: docs.map((doc: any) => toPublicTarget(type, doc, actor.role)),
+    result: docs.map((doc: any) => toPublicTarget(type, doc, actor)),
     meta: {
       page,
       limit,
@@ -360,7 +364,7 @@ const getTargetById = async (type: TargetType, id: string, actor: DomainHostingA
     throw new AppError(httpStatus.NOT_FOUND, "Record not found");
   }
 
-  return toPublicTarget(type, doc, actor.role);
+  return toPublicTarget(type, doc, actor);
 };
 
 /* -------------------------------------------------------------------------- */
@@ -396,7 +400,7 @@ const createDomain = async (payload: CreateDomainInput, actor: DomainHostingActo
     updatedBy: toId(actor.userId),
   });
 
-  return toPublicDomain(doc.toObject(), actor.role);
+  return toPublicDomain(doc.toObject(), actor);
 };
 
 const updateDomain = async (id: string, payload: UpdateDomainInput, actor: DomainHostingActor) => {
@@ -438,7 +442,7 @@ const updateDomain = async (id: string, payload: UpdateDomainInput, actor: Domai
 
   const updated = await Domain.findByIdAndUpdate(id, { $set }, { new: true, runValidators: true }).lean();
 
-  return toPublicDomain(updated, actor.role);
+  return toPublicDomain(updated, actor);
 };
 
 /* -------------------------------------------------------------------------- */
@@ -477,7 +481,7 @@ const createHosting = async (payload: CreateHostingInput, actor: DomainHostingAc
     updatedBy: toId(actor.userId),
   });
 
-  return toPublicHosting(doc.toObject(), actor.role);
+  return toPublicHosting(doc.toObject(), actor);
 };
 
 const updateHosting = async (id: string, payload: UpdateHostingInput, actor: DomainHostingActor) => {
@@ -526,7 +530,7 @@ const updateHosting = async (id: string, payload: UpdateHostingInput, actor: Dom
     .populate("linkedDomains", "domainName status expiryDate")
     .lean();
 
-  return toPublicHosting(updated, actor.role);
+  return toPublicHosting(updated, actor);
 };
 
 /* -------------------------------------------------------------------------- */
@@ -681,7 +685,7 @@ const revealCredential = async (
 ) => {
   assertObjectId(id);
 
-  if (!canSeeCredentials(actor.role)) {
+  if (!canSeeCredentials(actor)) {
     throw new AppError(httpStatus.FORBIDDEN, "You are not allowed to reveal credentials");
   }
 

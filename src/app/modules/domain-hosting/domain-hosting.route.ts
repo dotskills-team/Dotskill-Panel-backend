@@ -1,13 +1,10 @@
 import { Router } from "express";
 
 import { checkAuth } from "../../middlewares/checkAuth";
+import { requirePermission } from "../../middlewares/requirePermission";
 import { validateRequest } from "../../middlewares/validateRequest";
-import { Role } from "../user/user.interface";
 import {
-  CREDENTIAL_ROLES,
-  READ_ROLES,
   TargetType,
-  WRITE_ROLES,
 } from "./domain-hosting.constant";
 import {
   addLogZodSchema,
@@ -21,9 +18,12 @@ import { DomainHostingController, setTargetType } from "./domain-hosting.control
 
 const router = Router();
 
-const canRead = checkAuth(...READ_ROLES);
-const canWrite = checkAuth(...WRITE_ROLES);
-const canReveal = checkAuth(...CREDENTIAL_ROLES);
+// Route guards — permissions come from the RBAC Role documents (seeded from
+// reference/rbac-mapping.md): READ = domain-hosting:view, WRITE split into
+// create/update/delete, credentials = domain-hosting:reveal.
+const canRead = checkAuth();
+const readPermission = requirePermission("domain-hosting:view");
+const revealPermission = requirePermission("domain-hosting:reveal");
 
 /**
  * Registers the CRUD, renewal, log and reveal routes for one target type.
@@ -38,29 +38,31 @@ const registerTargetRoutes = (
   createHandler: typeof DomainHostingController.createDomain,
   updateHandler: typeof DomainHostingController.updateDomain,
 ) => {
-  router.get(base, canRead, setTargetType(type), DomainHostingController.listTargets);
+  router.get(base, canRead, readPermission, setTargetType(type), DomainHostingController.listTargets);
 
-  router.post(base, canWrite, validateRequest(createSchema), createHandler);
+  router.post(base, checkAuth(), requirePermission("domain-hosting:create"), validateRequest(createSchema), createHandler);
 
-  router.get(`${base}/:id`, canRead, setTargetType(type), DomainHostingController.getTarget);
+  router.get(`${base}/:id`, canRead, readPermission, setTargetType(type), DomainHostingController.getTarget);
 
-  router.patch(`${base}/:id`, canWrite, validateRequest(updateSchema), updateHandler);
+  router.patch(`${base}/:id`, checkAuth(), requirePermission("domain-hosting:update"), validateRequest(updateSchema), updateHandler);
 
-  router.delete(`${base}/:id`, canWrite, setTargetType(type), DomainHostingController.deleteTarget);
+  router.delete(`${base}/:id`, checkAuth(), requirePermission("domain-hosting:delete"), setTargetType(type), DomainHostingController.deleteTarget);
 
   router.post(
     `${base}/:id/renew`,
-    canWrite,
+    checkAuth(),
+    requirePermission("domain-hosting:update"),
     setTargetType(type),
     validateRequest(renewZodSchema),
     DomainHostingController.renewTarget,
   );
 
-  router.get(`${base}/:id/logs`, canRead, setTargetType(type), DomainHostingController.getLogs);
+  router.get(`${base}/:id/logs`, canRead, readPermission, setTargetType(type), DomainHostingController.getLogs);
 
   router.post(
     `${base}/:id/logs`,
-    canWrite,
+    checkAuth(),
+    requirePermission("domain-hosting:create"),
     setTargetType(type),
     validateRequest(addLogZodSchema),
     DomainHostingController.addLog,
@@ -68,21 +70,22 @@ const registerTargetRoutes = (
 
   router.post(
     `${base}/:id/reveal-credential`,
-    canReveal,
+    checkAuth(),
+    revealPermission,
     setTargetType(type),
     DomainHostingController.revealCredential,
   );
 };
 
 // Overview
-router.get("/dashboard-summary", canRead, DomainHostingController.getDashboardSummary);
+router.get("/dashboard-summary", canRead, readPermission, DomainHostingController.getDashboardSummary);
 
 // In-app reminders
-router.get("/notifications", canRead, DomainHostingController.getNotifications);
-router.patch("/notifications/:id/read", canRead, DomainHostingController.markNotificationRead);
+router.get("/notifications", canRead, readPermission, DomainHostingController.getNotifications);
+router.patch("/notifications/:id/read", canRead, readPermission, DomainHostingController.markNotificationRead);
 
 // Manual trigger of the daily job, for external schedulers (e.g. Vercel cron)
-router.post("/run-reminders", checkAuth(Role.SUPER_ADMIN), DomainHostingController.runReminders);
+router.post("/run-reminders", checkAuth(), requirePermission("domain-hosting:reminders:run"), DomainHostingController.runReminders);
 
 // Domains and hosting
 registerTargetRoutes(

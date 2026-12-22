@@ -15,6 +15,7 @@ import {
   sanitizeProjectsForRole,
 } from "../../utils/projectValue";
 import { FinanceActor } from "../../utils/financeScope";
+import { hasPermission } from "../../utils/permissions";
 import { TeamSalaryServices } from "../team-salary/team-salary.service";
 import { AttendanceService } from "../attendance/attendance.service";
 import { LeaveService } from "../leave/leave.service";
@@ -50,9 +51,9 @@ import {
  *
  * Rules every tool follows:
  *  - It only calls an existing service-layer function (never a model directly).
- *  - `allowedRoles` mirrors the role list of the matching REST route, because several services
- *    do not check the role themselves.
- *  - Money fields are stripped for roles that may not see project value (see utils/projectValue).
+ *  - `permission` mirrors the permission of the matching REST route (identical role
+ *    set), because several services do not check the permission themselves.
+ *  - Money fields are stripped for actors without project:value:view (see utils/projectValue).
  *  - Results are compacted and capped so they cannot flood the model context.
  */
 
@@ -62,20 +63,16 @@ export interface AiTool {
   name: string;
   description: string;
   parameters: AiToolSchema;
-  allowedRoles: string[];
+  /** RBAC permission that unlocks the tool (see role/permission.catalog.ts). */
+  permission?: string;
+  /** Legacy role gate — kept only where no permission matches the role set (get_project). */
+  allowedRoles?: string[];
   run: (args: unknown, actor: JwtPayload) => Promise<unknown>;
 }
 
-const ADMINS = [Role.SUPER_ADMIN, Role.ADMIN];
+// Role set of the legacy gate — kept only for get_project, the one tool whose
+// role set (…+DEVELOPER) has no matching permission in the catalog.
 const ADMINS_AND_MANAGER = [Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER];
-const SALES_ROLES = [
-  Role.SUPER_ADMIN,
-  Role.ADMIN,
-  Role.MANAGER,
-  Role.SALES_MARKETING,
-  Role.MARKETING_SALES_LEAD,
-];
-const ALL_ROLES = Object.values(Role) as string[];
 
 const PROJECT_STATUSES = [
   "PLANNING",
@@ -123,8 +120,8 @@ const day = (value: unknown): string | undefined => {
 const clampLimit = (limit: number | undefined, fallback = 10) =>
   Math.min(Math.max(limit ?? fallback, 1), MAX_TOOL_RECORDS);
 
-const compactProject = (project: unknown, role: string): Json => {
-  const p = toPlain(sanitizeProjectForRole(project, role));
+const compactProject = (project: unknown, actor: JwtPayload): Json => {
+  const p = toPlain(sanitizeProjectForRole(project, actor));
   const out: Json = {
     id: String(p._id ?? ""),
     name: p.name,
@@ -139,8 +136,8 @@ const compactProject = (project: unknown, role: string): Json => {
     endDate: day(p.endDate),
     priority: p.priority,
   };
-  // sanitizeProjectForRole already removed these for non-admins; only copy them for admins.
-  if (canViewProjectValue(role)) {
+  // sanitizeProjectForRole already removed these without project:value:view; only copy them for value viewers.
+  if (canViewProjectValue(actor)) {
     out.budget = p.budget;
     out.paymentStatus = p.paymentStatus;
     out.receivedAmount = p.receivedAmount;
@@ -151,7 +148,7 @@ const compactProject = (project: unknown, role: string): Json => {
   return out;
 };
 
-const compactClient = (client: unknown, role: string): Json => {
+const compactClient = (client: unknown, actor: JwtPayload): Json => {
   const c = toPlain(client);
   const out: Json = {
     id: String(c._id ?? ""),
@@ -166,7 +163,7 @@ const compactClient = (client: unknown, role: string): Json => {
     completedProjects: c.completedProjects,
     nextFollowUp: day(c.nextFollowUp),
   };
-  if (canViewProjectValue(role)) {
+  if (canViewProjectValue(actor)) {
     out.totalRevenue = c.totalRevenue;
     out.totalPaid = c.totalPaid;
     out.totalDue = c.totalDue;
@@ -259,11 +256,8 @@ const searchLeadsArgs = searchArgs.extend({
 });
 
 // ---------- HR / finance helpers ----------
-// allowedRoles below copy the role list of the matching REST route. Scoping to "own data only"
-// (expenses, accounts, leave, attendance) is done by the service itself from the actor.
-
-/** Same list as GET /team-salaries/my-salaries (admins use team_salaries instead). */
-const MY_SALARY_ROLES = ALL_ROLES.filter((r) => r !== Role.SUPER_ADMIN && r !== Role.ADMIN);
+// Tools below are gated by the permission of the matching REST route. Scoping to
+// "own data only" (expenses, accounts, leave, attendance) is done by the service itself from the actor.
 
 const objectId = z.string().regex(/^[0-9a-fA-F]{24}$/, "must be a 24-char id");
 const dateStr = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "use YYYY-MM-DD");
@@ -501,8 +495,9 @@ const expensePeriod = (args: { month?: string; startDate?: string; endDate?: str
   return {};
 };
 
+// expense:view:all is seeded to SUPER_ADMIN/ADMIN (the old ADMINS list).
 const expenseScope = (actor: JwtPayload, mine?: boolean) =>
-  ADMINS.includes(actor.role) && !mine ? "all expenses of the company" : "only expenses recorded by this user";
+  hasPermission(actor, "expense:view:all") && !mine ? "all expenses of the company" : "only expenses recorded by this user";
 const accountsArgs = z.object({
   search: z.string().trim().max(100).optional(),
   allAccounts: z.boolean().optional(),
@@ -537,8 +532,6 @@ const projectPaymentsArgs = z.object({
 // Writes go through the same service functions as the REST routes, with the logged-in user as the
 // actor, so createdBy / updatedBy are always the user who is chatting with the assistant.
 // assignedTo and customFields are deliberately not exposed to the model.
-
-const LEAD_WRITE_ROLES = SALES_ROLES;
 
 const leadFieldsSchema = createLeadValidationSchema.omit({ assignedTo: true, customFields: true });
 const createLeadArgs = leadFieldsSchema;
@@ -592,7 +585,7 @@ const AI_WRITE_TOOLS: AiTool[] = [
       properties: leadFieldProperties,
       required: ["name", "phone", "source"],
     },
-    allowedRoles: LEAD_WRITE_ROLES,
+    permission: "lead:create",
     run: async (raw, actor) => {
       const args = createLeadArgs.parse(raw ?? {});
       const res = await LeadServices.createLead(args as never, actor);
@@ -614,7 +607,7 @@ const AI_WRITE_TOOLS: AiTool[] = [
       },
       required: ["leadId"],
     },
-    allowedRoles: LEAD_WRITE_ROLES,
+    permission: "lead:update",
     run: async (raw, actor) => {
       const { leadId, status, ...fields } = updateLeadArgs.parse(raw ?? {});
       if (!status && Object.keys(fields).length === 0) {
@@ -741,13 +734,13 @@ AI_WRITE_TOOLS.push(
       "email. Everything else is optional. Only call it when the user clearly asked to create a client and " +
       "gave the values; never invent values. The client is credited to the logged-in user automatically.",
     parameters: { type: "object", properties: clientFieldProperties },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "client:create",
     run: async (raw, actor) => {
       const args = clientFieldsSchema.parse(raw ?? {});
       if (!hasClientName(args)) throw new Error("A client needs a name: firstName, fullName or companyName.");
       if (!args.phone && !args.email) throw new Error("A client needs a phone or an email.");
       const res = await ClientServices.createClient(args as never, actor);
-      return { created: true, client: compactClient(res.data, actor.role) };
+      return { created: true, client: compactClient(res.data, actor) };
     },
   },
   {
@@ -760,12 +753,12 @@ AI_WRITE_TOOLS.push(
       properties: { clientId: { type: "string", description: "24-char client id" }, ...clientFieldProperties },
       required: ["clientId"],
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "client:update",
     run: async (raw, actor) => {
       const { clientId, ...fields } = updateClientArgs.parse(raw ?? {});
       if (Object.keys(fields).length === 0) throw new Error("Nothing to update: tell me which fields to change.");
       const res = await ClientServices.updateClient(clientId, fields as never, actor);
-      return { updated: true, client: compactClient(res.data, actor.role) };
+      return { updated: true, client: compactClient(res.data, actor) };
     },
   },
   {
@@ -780,11 +773,11 @@ AI_WRITE_TOOLS.push(
       properties: projectFieldProperties,
       required: ["name", "type", "client", "projectManager", "startDate", "technologies"],
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "project:create",
     run: async (raw, actor) => {
       const args = projectFieldsSchema.parse(raw ?? {});
       const res = await ProjectServices.createProject(args as never, actor);
-      return { created: true, project: compactProject((res as Json).data, actor.role) };
+      return { created: true, project: compactProject((res as Json).data, actor) };
     },
   },
   {
@@ -797,12 +790,12 @@ AI_WRITE_TOOLS.push(
       properties: { projectId: { type: "string", description: "24-char project id" }, ...projectFieldProperties },
       required: ["projectId"],
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "project:update",
     run: async (raw, actor) => {
       const { projectId, ...fields } = updateProjectArgs.parse(raw ?? {});
       if (Object.keys(fields).length === 0) throw new Error("Nothing to update: tell me which fields to change.");
       const res = await ProjectServices.updateProject(projectId, fields as never, actor);
-      return { updated: true, project: compactProject((res as Json).data, actor.role) };
+      return { updated: true, project: compactProject((res as Json).data, actor) };
     },
   },
   {
@@ -814,7 +807,6 @@ AI_WRITE_TOOLS.push(
       type: "object",
       properties: { search: { type: "string" }, limit: limitSchema },
     },
-    allowedRoles: ALL_ROLES,
     run: async (raw) => {
       const args = searchArgs.parse(raw ?? {});
       const query: Record<string, unknown> = { limit: String(clampLimit(args.limit, 50)) };
@@ -837,7 +829,6 @@ AI_WRITE_TOOLS.push(
       properties: expenseFieldProperties,
       required: ["amount", "categoryId", "financialAccountId", "expenseDate"],
     },
-    allowedRoles: ALL_ROLES,
     run: async (raw, actor) => {
       const args = createExpenseArgs.parse(raw ?? {});
       const expense = await ExpenseService.createExpense(args as never, actor as FinanceActor);
@@ -855,7 +846,6 @@ AI_WRITE_TOOLS.push(
       properties: { expenseId: { type: "string", description: "24-char expense id" }, ...expenseFieldProperties },
       required: ["expenseId"],
     },
-    allowedRoles: ALL_ROLES,
     run: async (raw, actor) => {
       const { expenseId, ...fields } = updateExpenseArgs.parse(raw ?? {});
       if (Object.keys(fields).length === 0) throw new Error("Nothing to update: tell me which fields to change.");
@@ -869,7 +859,11 @@ AI_WRITE_TOOLS.push(
 // check-in/out and breaks always act on the logged-in user with the server's current time.
 // Manual create/edit is for admins and managers only (same as the REST routes).
 
-const attendanceActor = (actor: JwtPayload) => ({ userId: String(actor.userId), role: String(actor.role) });
+const attendanceActor = (actor: JwtPayload) => ({
+  userId: String(actor.userId),
+  role: String(actor.role),
+  permissions: actor.permissions,
+});
 
 /** Times are given in Bangladesh time (UTC+6) and stored as real instants. */
 const bdDateTime = z
@@ -969,7 +963,6 @@ AI_WRITE_TOOLS.push(
       "Check the logged-in user in for today at the current time. Only when the user asks to check in " +
       "(e.g. 'check in', 'attendance dao').",
     parameters: noArgs,
-    allowedRoles: ALL_ROLES,
     run: async (_raw, actor) => ({
       done: true,
       attendance: compactAttendanceResult(await AttendanceService.checkIn(attendanceActor(actor))),
@@ -979,7 +972,6 @@ AI_WRITE_TOOLS.push(
     name: "check_out",
     description: "Check the logged-in user out for today at the current time. Only when the user asks to.",
     parameters: noArgs,
-    allowedRoles: ALL_ROLES,
     run: async (_raw, actor) => ({
       done: true,
       attendance: compactAttendanceResult(await AttendanceService.checkOut(attendanceActor(actor))),
@@ -989,7 +981,6 @@ AI_WRITE_TOOLS.push(
     name: "start_break",
     description: "Start a break for the logged-in user now. Only when the user asks to.",
     parameters: noArgs,
-    allowedRoles: ALL_ROLES,
     run: async (_raw, actor) => ({
       done: true,
       attendance: compactAttendanceResult(await AttendanceService.startBreak(attendanceActor(actor))),
@@ -999,7 +990,6 @@ AI_WRITE_TOOLS.push(
     name: "end_break",
     description: "End the logged-in user's running break now. Only when the user asks to.",
     parameters: noArgs,
-    allowedRoles: ALL_ROLES,
     run: async (_raw, actor) => ({
       done: true,
       attendance: compactAttendanceResult(await AttendanceService.endBreak(attendanceActor(actor))),
@@ -1022,7 +1012,7 @@ AI_WRITE_TOOLS.push(
       },
       required: ["userId", "date", "checkIn", "editReason"],
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "attendance:update",
     run: async (raw, actor) => {
       const args = createAttendanceArgs.parse(raw ?? {});
       const res = await AttendanceService.create(args as never, attendanceActor(actor));
@@ -1045,7 +1035,7 @@ AI_WRITE_TOOLS.push(
       },
       required: ["attendanceId", "editReason"],
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "attendance:update",
     run: async (raw, actor) => {
       const { attendanceId, ...fields } = updateAttendanceArgs.parse(raw ?? {});
       if (fields.checkIn === undefined && fields.checkOut === undefined) {
@@ -1062,7 +1052,6 @@ AI_WRITE_TOOLS.push(
       "endDate, halfDaySession (half_day), leaveTime (early_leave), expectedArrivalTime (late_arrival), " +
       "emergencyContact. It is created as pending for approval. Never invent dates or reasons.",
     parameters: { type: "object", properties: leaveFieldProperties, required: ["leaveType", "startDate", "reason"] },
-    allowedRoles: ALL_ROLES,
     run: async (raw, actor) => {
       const args = createLeaveArgs.parse(raw ?? {});
       const res = await LeaveService.createRequest(attendanceActor(actor) as never, args as never);
@@ -1085,7 +1074,7 @@ AI_WRITE_TOOLS.push(
       },
       required: ["staffId", "leaveType", "startDate", "reason"],
     },
-    allowedRoles: ADMINS,
+    permission: "leave:create:staff",
     run: async (raw, actor) => {
       const args = createLeaveForStaffArgs.parse(raw ?? {});
       const res = await LeaveService.createForStaff(attendanceActor(actor) as never, args as never);
@@ -1108,7 +1097,7 @@ AI_WRITE_TOOLS.push(
       },
       required: ["leaveRequestId"],
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "leave:update",
     run: async (raw, actor) => {
       const { leaveRequestId, ...fields } = updateLeaveArgs.parse(raw ?? {});
       if (Object.keys(fields).length === 0) throw new Error("Nothing to update: tell me which fields to change.");
@@ -1125,7 +1114,6 @@ AI_WRITE_TOOLS.push(
       properties: { leaveRequestId: { type: "string", description: "24-char leave request id" } },
       required: ["leaveRequestId"],
     },
-    allowedRoles: ALL_ROLES,
     run: async (raw, actor) => {
       const { leaveRequestId } = leaveIdArgs.parse(raw ?? {});
       const res = await LeaveService.cancelRequest(leaveRequestId, attendanceActor(actor) as never);
@@ -1147,7 +1135,7 @@ AI_WRITE_TOOLS.push(
       },
       required: ["leaveRequestId"],
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "leave:approve",
     run: async (raw, actor) => {
       const { leaveRequestId, ...options } = approveLeaveArgs.parse(raw ?? {});
       const res = await LeaveService.approveRequest(leaveRequestId, attendanceActor(actor) as never, options as never);
@@ -1168,7 +1156,7 @@ AI_WRITE_TOOLS.push(
       },
       required: ["leaveRequestId", "reason"],
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "leave:approve",
     run: async (raw, actor) => {
       const { leaveRequestId, ...payload } = rejectLeaveArgs.parse(raw ?? {});
       const res = await LeaveService.rejectRequest(leaveRequestId, attendanceActor(actor) as never, payload);
@@ -1193,7 +1181,7 @@ const AI_TOOLS: AiTool[] = [
         limit: { type: "integer", minimum: 1, maximum: MAX_TOOL_RECORDS },
       },
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "project:view",
     run: async (raw, actor) => {
       const args = findProjectsArgs.parse(raw ?? {});
       const query: Record<string, string> = {
@@ -1204,8 +1192,8 @@ const AI_TOOLS: AiTool[] = [
       if (args.status) query.status = args.status;
       const res = await ProjectServices.getProjects(query, actor);
       return {
-        projects: sanitizeProjectsForRole(res.data, actor.role).map((p) =>
-          compactProject(p, actor.role),
+        projects: sanitizeProjectsForRole(res.data, actor).map((p) =>
+          compactProject(p, actor),
         ),
         total: (res.meta as Json | undefined)?.total,
         stats: res.stats,
@@ -1224,7 +1212,7 @@ const AI_TOOLS: AiTool[] = [
     run: async (raw, actor) => {
       const { projectId } = getProjectArgs.parse(raw ?? {});
       const res = await ProjectServices.getProjectById(projectId, actor);
-      return { project: compactProject((res as Json).data, actor.role) };
+      return { project: compactProject((res as Json).data, actor) };
     },
   },
   {
@@ -1241,7 +1229,7 @@ const AI_TOOLS: AiTool[] = [
         limit: { type: "integer", minimum: 1, maximum: MAX_TOOL_RECORDS },
       },
     },
-    allowedRoles: ADMINS,
+    permission: "project:value:view",
     run: async (raw, actor) => {
       const args = projectDuesArgs.parse(raw ?? {});
       const query: Record<string, string> = { limit: String(clampLimit(args.limit)) };
@@ -1254,8 +1242,8 @@ const AI_TOOLS: AiTool[] = [
       }
       const res = await ProjectServices.getProjects(query, actor);
       return {
-        projects: sanitizeProjectsForRole(res.data, actor.role).map((p) => {
-          const c = compactProject(p, actor.role);
+        projects: sanitizeProjectsForRole(res.data, actor).map((p) => {
+          const c = compactProject(p, actor);
           return {
             id: c.id,
             name: c.name,
@@ -1285,7 +1273,7 @@ const AI_TOOLS: AiTool[] = [
         days: { type: "integer", minimum: 1, maximum: 180, description: "Look-ahead window. Default 30." },
       },
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "project:view",
     run: async (raw, actor) => {
       const { days = 30 } = deadlinesArgs.parse(raw ?? {});
       const today = startOfToday();
@@ -1297,7 +1285,7 @@ const AI_TOOLS: AiTool[] = [
         ),
       );
       const withEnd = results
-        .flatMap((r) => sanitizeProjectsForRole(r.data, actor.role))
+        .flatMap((r) => sanitizeProjectsForRole(r.data, actor))
         .map((p) => ({ p, end: toPlain(p).endDate ? new Date(String(toPlain(p).endDate)) : null }))
         .filter((x): x is { p: (typeof x)["p"]; end: Date } => !!x.end && !Number.isNaN(x.end.getTime()))
         .sort((a, b) => a.end.getTime() - b.end.getTime());
@@ -1306,7 +1294,7 @@ const AI_TOOLS: AiTool[] = [
       const overdue = withEnd.filter((x) => x.end < today);
       const pick = (list: typeof withEnd) =>
         list.slice(0, MAX_TOOL_RECORDS).map((x) => {
-          const c = compactProject(x.p, actor.role);
+          const c = compactProject(x.p, actor);
           return {
             id: c.id,
             name: c.name,
@@ -1336,7 +1324,7 @@ const AI_TOOLS: AiTool[] = [
         limit: { type: "integer", minimum: 1, maximum: MAX_TOOL_RECORDS },
       },
     },
-    allowedRoles: SALES_ROLES,
+    permission: "client:view",
     run: async (raw, actor) => {
       const args = searchArgs.parse(raw ?? {});
       const words = searchWords(args.search);
@@ -1346,7 +1334,7 @@ const AI_TOOLS: AiTool[] = [
           async (term) =>
             (await ClientServices.getClients({ limit: MULTI_WORD_FETCH_LIMIT, searchTerm: term }, actor))
               .data as unknown[],
-          (c) => compactClient(sanitizeClientsForRole([c], actor.role)[0], actor.role),
+          (c) => compactClient(sanitizeClientsForRole([c], actor)[0], actor),
         );
         return { clients: clients.slice(0, clampLimit(args.limit)), total: clients.length };
       }
@@ -1354,8 +1342,8 @@ const AI_TOOLS: AiTool[] = [
       if (words[0]) query.searchTerm = escapeRegex(words[0]);
       const res = await ClientServices.getClients(query, actor);
       return {
-        clients: sanitizeClientsForRole(res.data as unknown[], actor.role).map((c) =>
-          compactClient(c, actor.role),
+        clients: sanitizeClientsForRole(res.data as unknown[], actor).map((c) =>
+          compactClient(c, actor),
         ),
         total: (res.meta as Json | undefined)?.total,
       };
@@ -1372,7 +1360,7 @@ const AI_TOOLS: AiTool[] = [
         limit: { type: "integer", minimum: 1, maximum: MAX_TOOL_RECORDS },
       },
     },
-    allowedRoles: SALES_ROLES,
+    permission: "lead:view",
     run: async (raw) => {
       const args = searchLeadsArgs.parse(raw ?? {});
       const words = searchWords(args.search);
@@ -1418,7 +1406,7 @@ const AI_TOOLS: AiTool[] = [
         limit: limitSchema,
       },
     },
-    allowedRoles: SALES_ROLES,
+    permission: "lead:view",
     run: async (raw) => {
       const args = followUpCalendarArgs.parse(raw ?? {});
       const todayBd = day(new Date()) as string;
@@ -1480,7 +1468,7 @@ const AI_TOOLS: AiTool[] = [
         limit: { type: "integer", minimum: 1, maximum: FOLLOWUP_MAX_PAGE_SIZE },
       },
     },
-    allowedRoles: SALES_ROLES,
+    permission: "lead:view",
     run: async (raw) => {
       const args = followUpRecommendationArgs.parse(raw ?? {});
       // Pick up a few new or changed notes first. Not on later pages, so the ranking stays stable.
@@ -1511,7 +1499,7 @@ const AI_TOOLS: AiTool[] = [
       properties: { leadId: { type: "string", description: "24-char lead id" } },
       required: ["leadId"],
     },
-    allowedRoles: SALES_ROLES,
+    permission: "lead:view",
     run: async (raw) => {
       const { leadId } = leadDetailArgs.parse(raw ?? {});
       return FollowUpService.getLeadDetail(leadId);
@@ -1522,7 +1510,6 @@ const AI_TOOLS: AiTool[] = [
     description:
       "The same role-scoped overview the user sees on the dashboard home page (key numbers for their role).",
     parameters: { type: "object", properties: {} },
-    allowedRoles: ALL_ROLES,
     run: async (_raw, actor) => DashboardService.getOverview(actor as FinanceActor, {}),
   },
   {
@@ -1531,7 +1518,7 @@ const AI_TOOLS: AiTool[] = [
       "Financial account balances summary and loan summary, scoped to the accounts the user owns " +
       "(admins see everything).",
     parameters: { type: "object", properties: {} },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "financial-account:view",
     run: async (_raw, actor) => {
       const [accounts, loans] = await Promise.all([
         FinancialAccountService.getFinancialAccountSummary(actor as FinanceActor),
@@ -1555,7 +1542,7 @@ const AI_TOOLS: AiTool[] = [
         limit: limitSchema,
       },
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "user:view",
     run: async (raw) => {
       const args = staffArgs.parse(raw ?? {});
       const words = searchWords(args.search);
@@ -1597,7 +1584,7 @@ const AI_TOOLS: AiTool[] = [
         limit: limitSchema,
       },
     },
-    allowedRoles: MY_SALARY_ROLES,
+    permission: "team-salary:my:view",
     run: async (raw, actor) => {
       const args = salaryListArgs.parse(raw ?? {});
       const query: Record<string, string> = { limit: String(clampLimit(args.limit)) };
@@ -1628,7 +1615,7 @@ const AI_TOOLS: AiTool[] = [
         limit: limitSchema,
       },
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "team-salary:view",
     run: async (raw) => {
       const args = teamSalaryArgs.parse(raw ?? {});
       const query: Record<string, string> = {
@@ -1659,7 +1646,7 @@ const AI_TOOLS: AiTool[] = [
         status: { type: "string", enum: ["PENDING", "PARTIAL", "PAID", "OVERDUE", "CANCELLED"] },
       },
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "team-salary:view",
     run: async (raw) => {
       const args = salarySummaryArgs.parse(raw ?? {});
       const query: Record<string, string> = {};
@@ -1681,10 +1668,9 @@ const AI_TOOLS: AiTool[] = [
       type: "object",
       properties: { month: { type: "string", description: "YYYY-MM" } },
     },
-    allowedRoles: ALL_ROLES,
     run: async (raw, actor) => {
       const { month } = attendanceMonthArgs.parse(raw ?? {});
-      const who = { userId: String(actor.userId), role: String(actor.role) };
+      const who = { userId: String(actor.userId), role: String(actor.role), permissions: actor.permissions };
       const [monthData, today] = await Promise.all([
         AttendanceService.getMyMonth(who, month),
         AttendanceService.getToday(who),
@@ -1712,7 +1698,7 @@ const AI_TOOLS: AiTool[] = [
         limit: limitSchema,
       },
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "attendance:view",
     run: async (raw) => {
       const args = attendanceListArgs.parse(raw ?? {});
       const res = await AttendanceService.list({
@@ -1734,7 +1720,7 @@ const AI_TOOLS: AiTool[] = [
       type: "object",
       properties: { month: { type: "string", description: "YYYY-MM" } },
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "attendance:view",
     run: async (raw) => {
       const { month } = attendanceMonthArgs.parse(raw ?? {});
       const res = await AttendanceService.getSummary(month);
@@ -1770,7 +1756,6 @@ const AI_TOOLS: AiTool[] = [
         limit: limitSchema,
       },
     },
-    allowedRoles: ALL_ROLES,
     run: async (raw, actor) => {
       const args = leaveListArgs.parse(raw ?? {});
       const res = await LeaveService.listRequests(
@@ -1782,7 +1767,7 @@ const AI_TOOLS: AiTool[] = [
           to: args.to,
           staff: args.staffId,
         },
-        { userId: String(actor.userId), role: String(actor.role) },
+        { userId: String(actor.userId), role: String(actor.role), permissions: actor.permissions },
       );
       return { requests: res.result.map(compactLeave), total: res.meta.total };
     },
@@ -1799,11 +1784,10 @@ const AI_TOOLS: AiTool[] = [
         year: { type: "integer" },
       },
     },
-    allowedRoles: ALL_ROLES,
     run: async (raw, actor) => {
       const args = leaveBalanceArgs.parse(raw ?? {});
       const targetId = args.staffId ?? String(actor.userId);
-      if (targetId !== String(actor.userId) && !ADMINS_AND_MANAGER.includes(actor.role)) {
+      if (targetId !== String(actor.userId) && !hasPermission(actor, "leave:view:all")) {
         throw new Error("You can only view your own leave balance.");
       }
       return LeaveBalanceService.getBalanceSummary(targetId, args.year ?? new Date().getUTCFullYear());
@@ -1830,7 +1814,6 @@ const AI_TOOLS: AiTool[] = [
         limit: limitSchema,
       },
     },
-    allowedRoles: ALL_ROLES,
     run: async (raw, actor) => {
       const args = expenseArgs.parse(raw ?? {});
       const query: Record<string, string> = {
@@ -1865,7 +1848,6 @@ const AI_TOOLS: AiTool[] = [
         mine: { type: "boolean" },
       },
     },
-    allowedRoles: ALL_ROLES,
     run: async (raw, actor) => {
       const args = expenseArgs.omit({ search: true, limit: true }).parse(raw ?? {});
       const query: Record<string, unknown> = {};
@@ -1898,13 +1880,12 @@ const AI_TOOLS: AiTool[] = [
         limit: limitSchema,
       },
     },
-    allowedRoles: ALL_ROLES,
     run: async (raw, actor) => {
       const args = accountsArgs.parse(raw ?? {});
       const query: Record<string, unknown> = { limit: String(clampLimit(args.limit)) };
       if (args.search) query.searchTerm = args.search;
       // The service only honours scope=all for admins; non-admins always get their own accounts.
-      if (args.allAccounts && ADMINS.includes(actor.role)) query.scope = "all";
+      if (args.allAccounts && hasPermission(actor, "financial-account:view:all")) query.scope = "all";
       const res = await FinancialAccountService.getAllFinancialAccounts(query, actor as FinanceActor);
       return { accounts: resultList(res).map(compactAccount), total: res.meta?.total };
     },
@@ -1928,7 +1909,7 @@ const AI_TOOLS: AiTool[] = [
         limit: limitSchema,
       },
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "transaction:view",
     run: async (raw, actor) => {
       const args = transactionsArgs.parse(raw ?? {});
       const query: Record<string, unknown> = { limit: String(clampLimit(args.limit)), sort: "-date" };
@@ -1950,7 +1931,7 @@ const AI_TOOLS: AiTool[] = [
         limit: limitSchema,
       },
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "fund-transfer:view",
     run: async (raw) => {
       const args = searchArgs.parse(raw ?? {});
       const query: Record<string, unknown> = { limit: String(clampLimit(args.limit)), sort: "-transferDate" };
@@ -1972,7 +1953,7 @@ const AI_TOOLS: AiTool[] = [
         limit: limitSchema,
       },
     },
-    allowedRoles: ADMINS_AND_MANAGER,
+    permission: "loan:view",
     run: async (raw, actor) => {
       const args = loansArgs.parse(raw ?? {});
       const query: Record<string, unknown> = { limit: String(clampLimit(args.limit)), sort: "-receivedDate" };
@@ -1997,7 +1978,7 @@ const AI_TOOLS: AiTool[] = [
         limit: limitSchema,
       },
     },
-    allowedRoles: ADMINS,
+    permission: "project:value:view",
     run: async (raw) => {
       const args = projectPaymentsArgs.parse(raw ?? {});
       const query: Record<string, string> = { limit: String(clampLimit(args.limit)) };
@@ -2012,8 +1993,14 @@ const AI_TOOLS: AiTool[] = [
 
 // ---------- registry API ----------
 
-export const getToolsForRole = (role: string): AiTool[] =>
-  AI_TOOLS.filter((t) => t.allowedRoles.includes(role));
+/** Tools this actor may use: permission-gated first, the legacy role gate as a
+ *  fallback (get_project), otherwise open to every authenticated user. */
+export const getToolsForRole = (actor: JwtPayload): AiTool[] =>
+  AI_TOOLS.filter((t) => {
+    if (t.permission) return hasPermission(actor, t.permission);
+    if (t.allowedRoles) return t.allowedRoles.includes(String(actor.role));
+    return true;
+  });
 
 export const toToolDeclarations = (tools: AiTool[]): AiToolDeclaration[] =>
   tools.map(({ name, description, parameters }) => ({ name, description, parameters }));

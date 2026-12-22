@@ -7,7 +7,6 @@ import { IUser, Role, UserStatus } from "./user.interface";
 import { sendResponse } from "../../utils/sendResponse";
 import { catchAsync } from "../../utils/catchAsync";
 import AppError from "../../errorHelpers/appError";
-import { Permission } from "./permissions/permissions.constant";
 
 const createUser = catchAsync(
   async (req: Request, res: Response, _next: NextFunction) => {
@@ -135,7 +134,7 @@ const updateUserRole = catchAsync(
   async (req: Request, res: Response, _next: NextFunction) => {
     const userId = req.params.id as string;
     const decodedToken = req.user as JwtPayload;
-    const { role } = req.body as { role: Role };
+    const { role } = req.body as { role: string };
 
     const result = await UserServices.updateUserRole(
       userId,
@@ -168,27 +167,6 @@ const updateUserStatus = catchAsync(
       statusCode: httpStatus.OK,
       success: true,
       message: "User status updated successfully.",
-      data: result.data,
-    });
-  },
-);
-
-const updateUserPermissions = catchAsync(
-  async (req: Request, res: Response, _next: NextFunction) => {
-    const userId = req.params.id as string;
-    const decodedToken = req.user as JwtPayload;
-    const { permissions } = req.body as { permissions: Permission[] };
-
-    const result = await UserServices.updateUserPermissions(
-      userId,
-      permissions,
-      decodedToken,
-    );
-
-    sendResponse(res, {
-      statusCode: httpStatus.OK,
-      success: true,
-      message: "User permissions updated successfully.",
       data: result.data,
     });
   },
@@ -285,7 +263,6 @@ export const UserControllers = {
   updateProfile,
   updateUserRole,
   updateUserStatus,
-  updateUserPermissions,
   changePassword,
   softDeleteUser,
   restoreUser,

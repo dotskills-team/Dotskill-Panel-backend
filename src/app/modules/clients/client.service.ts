@@ -12,8 +12,10 @@ import { clientSearchableFields } from "./client.constant";
 import { User } from "../user/user.model";
 import { Role, UserStatus } from "../user/user.interface";
 import { isMarketingSalesTeam } from "../../utils/roleHelpers";
+import { hasPermission } from "../../utils/permissions";
 import {
   CLIENT_VALUE_FIELDS,
+  ValueActor,
   projectValueSelectFor,
   sanitizeClientForRole,
   sanitizeClientsForRole,
@@ -111,11 +113,10 @@ const assertManagerExists = async (userId: string) => {
   return user;
 };
 
-// Roles that may set or change "credited to" on a client
-const CREDIT_EDIT_ROLES: string[] = [Role.SUPER_ADMIN, Role.ADMIN, Role.MARKETING_SALES_LEAD];
-
-const canEditCreditedTo = (role?: string | null): boolean =>
-  !!role && CREDIT_EDIT_ROLES.includes(role);
+// creditedTo may be changed by anyone holding client:credit:update — seeded to
+// SUPER_ADMIN/ADMIN/MARKETING_SALES_LEAD (the legacy CREDIT_EDIT_ROLES).
+const canEditCreditedTo = (actor: ValueActor): boolean =>
+  hasPermission(actor, "client:credit:update");
 
 // The credited user must be an active marketing/sales team member
 const assertCreditedUserValid = async (userId: string) => {
@@ -142,14 +143,14 @@ const assertCreditedUserValid = async (userId: string) => {
 // clientId (string) -> projects[] (single query for all given clients)
 const getProjectsByClient = async (
   clientIds: (Types.ObjectId | string)[],
-  role?: string | null,
+  actor?: ValueActor,
 ): Promise<Map<string, any[]>> => {
   const map = new Map<string, any[]>();
 
   if (!clientIds.length) return map;
 
-  // Non-admin roles never receive project money (budget, payments, dues)
-  const valueSelect = projectValueSelectFor(role);
+  // Actors without project:value:view never receive project money (budget, payments, dues)
+  const valueSelect = projectValueSelectFor(actor);
 
   let projectQuery = Project.find({
     client: { $in: clientIds.map((id) => new Types.ObjectId(String(id))) },
@@ -388,11 +389,11 @@ const getClients = async (
   query: Record<string, string>,
   decodedToken?: JwtPayload,
 ) => {
-  const role = decodedToken?.role;
+  const actor = decodedToken;
   // Non-admin roles cannot filter, sort or project by money rollups
   const cleanQuery = stripValueQueryForRole(
     sanitizeQuery(query),
-    role,
+    actor,
     CLIENT_VALUE_FIELDS,
   );
   const dateFilterObj = buildDateFilter(cleanQuery);
@@ -424,7 +425,7 @@ const getClients = async (
 
   const projectsByClient = await getProjectsByClient(
     clients.map((c) => c._id as Types.ObjectId),
-    role,
+    actor,
   );
 
   const data = clients.map((client) => ({
@@ -433,9 +434,9 @@ const getClients = async (
   }));
 
   return {
-    data: sanitizeClientsForRole(data, role),
+    data: sanitizeClientsForRole(data, actor),
     meta,
-    stats: sanitizeClientStatsForRole(stats, role),
+    stats: sanitizeClientStatsForRole(stats, actor),
   };
 };
 
@@ -443,10 +444,10 @@ const getDeletedClients = async (
   query: Record<string, string>,
   decodedToken?: JwtPayload,
 ) => {
-  const role = decodedToken?.role;
+  const actor = decodedToken;
   const cleanQuery = stripValueQueryForRole(
     sanitizeQuery(query),
-    role,
+    actor,
     CLIENT_VALUE_FIELDS,
   );
   const dateFilterObj = buildDateFilter(cleanQuery);
@@ -471,7 +472,7 @@ const getDeletedClients = async (
   ]);
 
   return {
-    data: sanitizeClientsForRole(data, role),
+    data: sanitizeClientsForRole(data, actor),
     meta,
   };
 };
@@ -489,7 +490,7 @@ const getClientById = async (clientId: string, decodedToken?: JwtPayload) => {
   }
 
   return {
-    data: sanitizeClientForRole(client, decodedToken?.role),
+    data: sanitizeClientForRole(client, decodedToken),
   };
 };
 
@@ -534,7 +535,7 @@ const updateClient = async (
   // creditedTo is stripped above; apply it only for allowed roles
   const creditUpdate: { creditedTo?: Types.ObjectId } = {};
   if (payload.creditedTo !== undefined) {
-    if (!canEditCreditedTo(decodedToken.role)) {
+    if (!canEditCreditedTo(decodedToken)) {
       throw new AppError(
         httpStatus.FORBIDDEN,
         "You are not allowed to change who a client is credited to.",
@@ -571,7 +572,7 @@ const updateCreditedTo = async (
   creditedTo: string,
   decodedToken: JwtPayload,
 ) => {
-  if (!canEditCreditedTo(decodedToken.role)) {
+  if (!canEditCreditedTo(decodedToken)) {
     throw new AppError(
       httpStatus.FORBIDDEN,
       "You are not allowed to change who a client is credited to.",
@@ -594,7 +595,7 @@ const updateCreditedTo = async (
   ).populate(populateOptions);
 
   return {
-    data: sanitizeClientForRole(updatedClient, decodedToken.role),
+    data: sanitizeClientForRole(updatedClient, decodedToken),
   };
 };
 
@@ -775,7 +776,8 @@ const permanentlyDeleteClient = async (
   clientId: string,
   decodedToken: JwtPayload,
 ) => {
-  if (decodedToken.role !== Role.SUPER_ADMIN) {
+  // client:delete:permanent is seeded to SUPER_ADMIN only.
+  if (!hasPermission(decodedToken, "client:delete:permanent")) {
     throw new AppError(
       httpStatus.FORBIDDEN,
       "Only a Super Admin can permanently delete a client.",

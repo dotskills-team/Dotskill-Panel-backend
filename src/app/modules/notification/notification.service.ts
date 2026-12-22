@@ -1,7 +1,8 @@
 import { Types } from "mongoose";
 import AppError from "../../errorHelpers/appError";
-import { Role, UserStatus } from "../user/user.interface";
+import { UserStatus } from "../user/user.interface";
 import { User } from "../user/user.model";
+import { getRoleNamesWithPermission } from "../../utils/permissions";
 import { Notification } from "./notification.model";
 
 export interface NotificationPayload {
@@ -16,12 +17,18 @@ export interface NotificationPayload {
 /** Active users holding one of the roles, minus any excluded ids. */
 const recipientsByRole = async (roles: string[], excludeIds: string[] = []) => {
   const users = await User.find({
-    role: { $in: roles as Role[] },
+    role: { $in: roles },
     isDeleted: false,
     status: UserStatus.ACTIVE,
     _id: { $nin: excludeIds },
   }).select("_id");
   return users.map((u) => u._id.toString());
+};
+
+/** Active users whose role holds the permission, minus any excluded ids. */
+const recipientsByPermission = async (permission: string, excludeIds: string[] = []) => {
+  const roles = await getRoleNamesWithPermission(permission);
+  return recipientsByRole(roles, excludeIds);
 };
 
 /** Creates one notification per recipient. Deduplicated recipients are skipped silently. */
@@ -79,6 +86,7 @@ const markAllRead = async (userId: string) => {
 
 export const NotificationService = {
   recipientsByRole,
+  recipientsByPermission,
   notify,
   listForUser,
   markRead,

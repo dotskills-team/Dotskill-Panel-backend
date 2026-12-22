@@ -82,6 +82,3 @@ export const WRITE_ROLES: string[] = [Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER
 
 /** Roles that may see credential fields and reveal passwords. */
 export const CREDENTIAL_ROLES: string[] = [Role.SUPER_ADMIN, Role.ADMIN];
-
-/** Roles that receive in-app reminder notifications. */
-export const NOTIFICATION_ROLES: string[] = [Role.SUPER_ADMIN, Role.ADMIN];

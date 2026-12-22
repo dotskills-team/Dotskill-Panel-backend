@@ -22,7 +22,7 @@ const createClient = catchAsync(
       statusCode: httpStatus.CREATED,
       success: true,
       message: "Client created successfully.",
-      data: sanitizeClientForRole(result.data, decodedToken.role),
+      data: sanitizeClientForRole(result.data, decodedToken),
     });
   },
 );
@@ -92,7 +92,7 @@ const updateClient = catchAsync(
       statusCode: httpStatus.OK,
       success: true,
       message: "Client updated successfully.",
-      data: sanitizeClientForRole(result.data, decodedToken.role),
+      data: sanitizeClientForRole(result.data, decodedToken),
     });
   },
 );
@@ -143,7 +143,7 @@ const updateClientStatus = catchAsync(
       statusCode: httpStatus.OK,
       success: true,
       message: "Client status updated successfully.",
-      data: sanitizeClientForRole(result.data, decodedToken.role),
+      data: sanitizeClientForRole(result.data, decodedToken),
     });
   },
 );
@@ -162,7 +162,7 @@ const assignClientManager = catchAsync(
       statusCode: httpStatus.OK,
       success: true,
       message: "Client assigned successfully.",
-      data: sanitizeClientForRole(result.data, decodedToken.role),
+      data: sanitizeClientForRole(result.data, decodedToken),
     });
   },
 );
@@ -181,7 +181,7 @@ const addNote = catchAsync(
       statusCode: httpStatus.CREATED,
       success: true,
       message: "Note added successfully.",
-      data: sanitizeClientForRole(result.data, decodedToken.role),
+      data: sanitizeClientForRole(result.data, decodedToken),
     });
   },
 );
@@ -200,7 +200,7 @@ const addDocument = catchAsync(
       statusCode: httpStatus.CREATED,
       success: true,
       message: "Document added successfully.",
-      data: sanitizeClientForRole(result.data, decodedToken.role),
+      data: sanitizeClientForRole(result.data, decodedToken),
     });
   },
 );
@@ -236,7 +236,7 @@ const restoreClient = catchAsync(
       statusCode: httpStatus.OK,
       success: true,
       message: "Client restored successfully.",
-      data: sanitizeClientForRole(result.data, decodedToken.role),
+      data: sanitizeClientForRole(result.data, decodedToken),
     });
   },
 );

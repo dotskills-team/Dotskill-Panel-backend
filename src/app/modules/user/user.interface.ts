@@ -72,7 +72,11 @@ export interface IUser {
   address?: string;
 
   bio?: string;
-  role: Role;
+  /**
+   * Role NAME referencing the RBAC Role collection (modules/role) — dynamic,
+   * not limited to the legacy Role enum. System roles keep enum names.
+   */
+  role: string;
 
   designation?: string;
 

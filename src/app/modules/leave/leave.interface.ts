@@ -115,4 +115,6 @@ export interface ILeaveAuditLog {
 export interface LeaveActor {
   userId: string;
   role: string;
+  /** Permission snapshot attached by checkAuth; used by hasPermission(). */
+  permissions?: string[];
 }

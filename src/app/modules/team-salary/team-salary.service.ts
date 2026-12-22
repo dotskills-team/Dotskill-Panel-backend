@@ -13,10 +13,11 @@ import {
 } from "./team-salary.validation";
 
 import { User } from "../user/user.model";
-import { Role, PaymentMethod, UserStatus } from "../user/user.interface";
+import { PaymentMethod, UserStatus } from "../user/user.interface";
 
 import AppError from "../../errorHelpers/appError";
 import { QueryBuilder } from "../../utils/QueryBuilder";
+import { getRoleNamesWithPermission } from "../../utils/permissions";
 
 import { FinancialAccount } from "../financial-account/financial-account.model";
 import { applyAccountChange } from "../transaction/ledger.service";
@@ -88,20 +89,20 @@ const getPaidBreakdown = (salary: {
   return { salaryPaid, extraPaid };
 };
 
+/**
+ * Users who may receive a salary record: active users with a salary whose role
+ * does NOT hold team-salary:delete (seeded to SUPER_ADMIN/ADMIN — owners and
+ * salary managers do not take a salary themselves). The legacy explicit role
+ * list had the same effect for the system roles; custom roles become eligible
+ * unless granted team-salary:delete.
+ */
 const getSalaryEligibleUsers = async () => {
+  const salaryManagers = await getRoleNamesWithPermission("team-salary:delete");
   return User.find({
     isDeleted: false,
     status: UserStatus.ACTIVE,
     role: {
-      $in: [
-        Role.MANAGER,
-        Role.DEVELOPER,
-        Role.DESIGNER,
-        Role.SALES_MARKETING,
-        Role.MARKETING_SALES_LEAD,
-        Role.VIDEO_EDITOR,
-        Role.STAFF,
-      ],
+      $nin: salaryManagers,
     },
     salary: {
       $gt: 0,

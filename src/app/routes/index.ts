@@ -21,6 +21,7 @@ import { KpiReportRoutes } from "../modules/kpi-report/kpi-report.route";
 import { AiRoutes } from "../modules/ai/ai.route";
 import { CommissionRoutes } from "../modules/commission/commission.route";
 import { SocialPostRoutes } from "../modules/social-post/social-post.route";
+import { RoleRoutes } from "../modules/role/role.route";
 export const router = Router();
 
 const moduleRoutes = [
@@ -64,6 +65,7 @@ const moduleRoutes = [
   { path: "/ai", route: AiRoutes },
   { path: "/commissions", route: CommissionRoutes },
   { path: "/social-posts", route: SocialPostRoutes },
+  { path: "/role", route: RoleRoutes },
 ];
 
 moduleRoutes.forEach((route) => {

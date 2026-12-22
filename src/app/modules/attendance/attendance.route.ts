@@ -1,8 +1,8 @@
 import { Router } from "express";
 import { checkAuth } from "../../middlewares/checkAuth";
+import { requirePermission } from "../../middlewares/requirePermission";
 import { validateRequest } from "../../middlewares/validateRequest";
 import { validateQuery } from "../../middlewares/validateQuery";
-import { Role } from "../user/user.interface";
 import { AttendanceController } from "./attendance.controller";
 import {
   createAttendanceZodSchema,
@@ -14,27 +14,28 @@ import {
 
 const router = Router();
 
-const everyone = checkAuth(...Object.values(Role));
-const managers = checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER);
+const everyone = checkAuth();
+// Own check-in/out, breaks and records: needs the self-service grant.
+const mine = [everyone, requirePermission("attendance:my:manage")];
 
 /* ------------------------------ staff actions ----------------------------- */
 
-router.post("/check-in", everyone, AttendanceController.checkIn);
-router.post("/check-out", everyone, AttendanceController.checkOut);
-router.post("/break/start", everyone, AttendanceController.startBreak);
-router.post("/break/end", everyone, AttendanceController.endBreak);
+router.post("/check-in", ...mine, AttendanceController.checkIn);
+router.post("/check-out", ...mine, AttendanceController.checkOut);
+router.post("/break/start", ...mine, AttendanceController.startBreak);
+router.post("/break/end", ...mine, AttendanceController.endBreak);
 
-router.get("/me/today", everyone, AttendanceController.getToday);
-router.get("/me", everyone, validateQuery(monthQuerySchema), AttendanceController.getMyMonth);
+router.get("/me/today", ...mine, AttendanceController.getToday);
+router.get("/me", ...mine, validateQuery(monthQuerySchema), AttendanceController.getMyMonth);
 
 /* --------------------------- admin / manager only -------------------------- */
 
-router.get("/summary", managers, validateQuery(summaryQuerySchema), AttendanceController.getSummary);
+router.get("/summary", everyone, requirePermission("attendance:view"), validateQuery(summaryQuerySchema), AttendanceController.getSummary);
 
-router.get("/", managers, validateQuery(listAttendanceQuerySchema), AttendanceController.list);
+router.get("/", everyone, requirePermission("attendance:view"), validateQuery(listAttendanceQuerySchema), AttendanceController.list);
 
-router.post("/", managers, validateRequest(createAttendanceZodSchema), AttendanceController.create);
+router.post("/", everyone, requirePermission("attendance:update"), validateRequest(createAttendanceZodSchema), AttendanceController.create);
 
-router.patch("/:id", managers, validateRequest(updateAttendanceZodSchema), AttendanceController.update);
+router.patch("/:id", everyone, requirePermission("attendance:update"), validateRequest(updateAttendanceZodSchema), AttendanceController.update);
 
 export const AttendanceRoutes = router;

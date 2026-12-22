@@ -6,8 +6,8 @@ import { ILead, LeadContactStatus, LeadStatus, LeadType } from "./lead.interface
 import { Lead } from "./lead.model";
 import { leadSearchableFields, MAX_LEAD_IMPORT_ROWS } from "./lead.constants";
 import { User } from "../user/user.model";
-import { Role } from "../user/user.interface";
 import AppError from "../../errorHelpers/appError";
+import { hasPermission } from "../../utils/permissions";
 import { QueryBuilder } from "../../utils/QueryBuilder";
 import { parseImportFile, validateImportedLead } from "./lead.import.utils";
 import { Client } from "../clients/client.model";
@@ -944,7 +944,8 @@ const permanentlyDeleteLead = async (
   leadId: string,
   decodedToken: JwtPayload,
 ) => {
-  if (decodedToken.role !== Role.SUPER_ADMIN) {
+  // lead:delete:permanent is seeded to SUPER_ADMIN only.
+  if (!hasPermission(decodedToken, "lead:delete:permanent")) {
     throw new AppError(
       httpStatus.FORBIDDEN,
       "Only a Super Admin can permanently delete a lead.",

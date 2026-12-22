@@ -1,8 +1,8 @@
 import { Router } from "express";
 import { checkAuth } from "../../middlewares/checkAuth";
+import { requirePermission } from "../../middlewares/requirePermission";
 import { validateQuery } from "../../middlewares/validateQuery";
 import { validateRequest } from "../../middlewares/validateRequest";
-import { Role } from "../user/user.interface";
 import { SocialPostController } from "./social-post.controller";
 import {
   calendarQuerySchema,
@@ -17,15 +17,13 @@ import {
 
 const router = Router();
 
-const everyone = checkAuth(...Object.values(Role));
-// Editors: super admin, admin, video editor, marketing & sales lead, manager.
-const editors = checkAuth(
-  Role.SUPER_ADMIN,
-  Role.ADMIN,
-  Role.VIDEO_EDITOR,
-  Role.MARKETING_SALES_LEAD,
-  Role.MANAGER,
-);
+// Reading the calendar, reports and posts is open to every logged-in role.
+const everyone = checkAuth();
+// Editors (create/update/delete) hold the social-post:* permissions:
+// super admin, admin, video editor, marketing & sales lead, manager.
+const canCreate = [everyone, requirePermission("social-post:create")];
+const canUpdate = [everyone, requirePermission("social-post:update")];
+const canDelete = [everyone, requirePermission("social-post:delete")];
 
 /* --------------------------------- calendar ------------------------------ */
 
@@ -46,36 +44,36 @@ router.get("/reports", everyone, validateQuery(reportQuerySchema), SocialPostCon
 router.get("/special-days", everyone, SocialPostController.listSpecialDays);
 router.post(
   "/special-days",
-  editors,
+  ...canCreate,
   validateRequest(specialDayZodSchema),
   SocialPostController.createSpecialDay,
 );
 router.patch(
   "/special-days/:id",
-  editors,
+  ...canUpdate,
   validateRequest(specialDayZodSchema),
   SocialPostController.updateSpecialDay,
 );
-router.delete("/special-days/:id", editors, SocialPostController.deleteSpecialDay);
+router.delete("/special-days/:id", ...canDelete, SocialPostController.deleteSpecialDay);
 
 /* ---------------------------------- posts -------------------------------- */
 
 router.get("/", everyone, validateQuery(listQuerySchema), SocialPostController.getAllPosts);
-router.post("/", editors, validateRequest(createPostZodSchema), SocialPostController.createPost);
+router.post("/", ...canCreate, validateRequest(createPostZodSchema), SocialPostController.createPost);
 
 router.get("/:id", everyone, SocialPostController.getSinglePost);
-router.patch("/:id", editors, validateRequest(updatePostZodSchema), SocialPostController.updatePost);
-router.delete("/:id", editors, SocialPostController.deletePost);
+router.patch("/:id", ...canUpdate, validateRequest(updatePostZodSchema), SocialPostController.updatePost);
+router.delete("/:id", ...canDelete, SocialPostController.deletePost);
 
 router.patch(
   "/:id/toggle-asset",
-  editors,
+  ...canUpdate,
   validateRequest(toggleAssetZodSchema),
   SocialPostController.toggleAsset,
 );
 router.patch(
   "/:id/posted-to",
-  editors,
+  ...canUpdate,
   validateRequest(postedToZodSchema),
   SocialPostController.setPostedTo,
 );

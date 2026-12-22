@@ -2,8 +2,8 @@ import { Router } from "express";
 
 import { LeadControllers } from "./lead.controller";
 import { checkAuth } from "../../middlewares/checkAuth";
+import { requirePermission } from "../../middlewares/requirePermission";
 import { validateRequest } from "../../middlewares/validateRequest";
-import { Role } from "../user/user.interface";
 import {
   addAttachmentValidationSchema,
   addNoteValidationSchema,
@@ -20,117 +20,135 @@ const router = Router();
 
 router.post(
   "/create",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER, Role.SALES_MARKETING, Role.MARKETING_SALES_LEAD),
+  checkAuth(),
+  requirePermission("lead:create"),
   // validateRequest(createLeadValidationSchema),
   LeadControllers.createLead,
 );
 
 router.get(
   "/",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER, Role.SALES_MARKETING, Role.MARKETING_SALES_LEAD),
+  checkAuth(),
+  requirePermission("lead:view"),
   LeadControllers.getLeads,
 );
 router.get(
   "/calendar",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER, Role.SALES_MARKETING, Role.MARKETING_SALES_LEAD),
+  checkAuth(),
+  requirePermission("lead:view"),
   LeadControllers.getFollowUpCalendar,
 );
 router.get(
   "/trash",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER),
+  checkAuth(),
+  requirePermission("lead:restore"),
   LeadControllers.getDeletedLeads,
 );
 
 router.get(
   "/:id",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER, Role.SALES_MARKETING, Role.MARKETING_SALES_LEAD),
+  checkAuth(),
+  requirePermission("lead:view"),
   LeadControllers.getLeadById,
 );
 
 router.patch(
   "/:id",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER, Role.SALES_MARKETING, Role.MARKETING_SALES_LEAD),
+  checkAuth(),
+  requirePermission("lead:update"),
   // validateRequest(updateLeadValidationSchema),
   LeadControllers.updateLead,
 );
 
 router.patch(
   "/:id/status",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER, Role.SALES_MARKETING, Role.MARKETING_SALES_LEAD),
+  checkAuth(),
+  requirePermission("lead:update"),
   validateRequest(updateLeadStatusValidationSchema),
   LeadControllers.updateLeadStatus,
 );
 
 router.patch(
   "/:leadId/contact-status",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER, Role.SALES_MARKETING, Role.MARKETING_SALES_LEAD),
+  checkAuth(),
+  requirePermission("lead:update"),
   validateRequest(updateLeadContactStatusValidationSchema as any),
   LeadControllers.updateLeadContactStatus,
 );
 
 router.patch(
   "/:id/assign",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER),
+  checkAuth(),
+  requirePermission("lead:assign"),
   validateRequest(assignLeadValidationSchema),
   LeadControllers.assignLead,
 );
 
 router.post(
   "/:id/notes",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER, Role.SALES_MARKETING, Role.MARKETING_SALES_LEAD),
+  checkAuth(),
+  requirePermission("lead:update"),
   validateRequest(addNoteValidationSchema),
   LeadControllers.addNote,
 );
 
 router.patch(
   "/:id/notes/:noteId",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER, Role.SALES_MARKETING, Role.MARKETING_SALES_LEAD),
+  checkAuth(),
+  requirePermission("lead:update"),
   validateRequest(addNoteValidationSchema),
   LeadControllers.updateNote,
 );
 
 router.delete(
   "/:id/notes/:noteId",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER, Role.SALES_MARKETING, Role.MARKETING_SALES_LEAD),
+  checkAuth(),
+  requirePermission("lead:update"),
   LeadControllers.deleteNote,
 );
 
 router.post(
   "/:id/attachments",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER, Role.SALES_MARKETING, Role.MARKETING_SALES_LEAD),
+  checkAuth(),
+  requirePermission("lead:update"),
   validateRequest(addAttachmentValidationSchema),
   LeadControllers.addAttachment,
 );
 
 router.post(
   "/import",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER, Role.STAFF),
+  checkAuth(),
+  requirePermission("lead:import"),
   upload.single("file"),
   LeadControllers.importLeads,
 );
 
 router.patch(
   "/:id/convert",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER),
+  checkAuth(),
+  requirePermission("lead:convert"),
   // validateRequest(convertLeadValidationSchema),
   LeadControllers.convertLead,
 );
 
 router.delete(
   "/:id/trash",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER),
+  checkAuth(),
+  requirePermission("lead:delete"),
   LeadControllers.softDeleteLead,
 );
 
 router.patch(
   "/:id/restore",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER),
+  checkAuth(),
+  requirePermission("lead:restore"),
   LeadControllers.restoreLead,
 );
 
 router.delete(
   "/:id/permanent",
-  checkAuth(Role.SUPER_ADMIN),
+  checkAuth(),
+  requirePermission("lead:delete:permanent"),
   LeadControllers.permanentlyDeleteLead,
 );
 

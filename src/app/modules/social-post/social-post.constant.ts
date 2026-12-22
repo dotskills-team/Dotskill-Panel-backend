@@ -9,7 +9,7 @@ export enum SocialPlatform {
   YOUTUBE = "YOUTUBE",
   REDDIT = "REDDIT",
   QUORA = "QUORA",
-  GOOGLE_BUSINESS = "GOOGLE_BUSINESS",
+  MEDIUM = "MEDIUM",
   X = "X",
 }
 
@@ -24,6 +24,13 @@ export enum PostStatus {
   READY_FOR_PUBLISH = "READY_FOR_PUBLISH",
   PUBLISHED = "PUBLISHED",
 }
+
+/**
+ * How many of the three assets (image, video, content) must be ready before a
+ * post can go to "Ready for publish" and be ticked in "Posted to". A post often
+ * has no video or no image, so any two are enough.
+ */
+export const MIN_READY_ASSETS = 2;
 
 /** Which asset a toggle-asset call refers to. */
 export enum AssetKind {

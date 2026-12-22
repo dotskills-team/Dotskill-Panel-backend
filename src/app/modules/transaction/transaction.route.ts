@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { checkAuth } from "../../middlewares/checkAuth";
+import { requirePermission } from "../../middlewares/requirePermission";
 import { validateRequest } from "../../middlewares/validateRequest";
-import { Role } from "../user/user.interface";
 import { TransactionController } from "./transaction.controller";
 import { depositZodSchema } from "./transaction.validation";
 
@@ -9,14 +9,16 @@ const router = Router();
 
 router.post(
   "/deposit",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN),
+  checkAuth(),
+  requirePermission("transaction:create"),
   validateRequest(depositZodSchema),
   TransactionController.deposit,
 );
 
 router.get(
   "/",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER),
+  checkAuth(),
+  requirePermission("transaction:view"),
   TransactionController.getAllTransactions,
 );
 

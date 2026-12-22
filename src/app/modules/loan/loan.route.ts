@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { checkAuth } from "../../middlewares/checkAuth";
+import { requirePermission } from "../../middlewares/requirePermission";
 import { validateRequest } from "../../middlewares/validateRequest";
-import { Role } from "../user/user.interface";
 import { LoanController } from "./loan.controller";
 import { createLoanZodSchema, repayLoanZodSchema, updateLoanZodSchema } from "./loan.validation";
 
@@ -9,40 +9,46 @@ const router = Router();
 
 router.get(
   "/summary",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER),
+  checkAuth(),
+  requirePermission("loan:view"),
   LoanController.getLoanSummary,
 );
 
 router.post(
   "/",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN),
+  checkAuth(),
+  requirePermission("loan:create"),
   validateRequest(createLoanZodSchema),
   LoanController.createLoan,
 );
 
 router.post(
   "/:id/repay",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN),
+  checkAuth(),
+  requirePermission("loan:update"),
   validateRequest(repayLoanZodSchema),
   LoanController.repayLoan,
 );
 
 router.get(
   "/",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER),
+  checkAuth(),
+  requirePermission("loan:view"),
   LoanController.getAllLoans,
 );
 
 router.patch(
   "/:id",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN),
+  checkAuth(),
+  requirePermission("loan:update"),
   validateRequest(updateLoanZodSchema),
   LoanController.updateLoan,
 );
 
 router.delete(
   "/:id",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN),
+  checkAuth(),
+  requirePermission("loan:delete"),
   LoanController.deleteLoan,
 );
 

@@ -6,14 +6,12 @@ import { JwtPayload } from "jsonwebtoken";
 
 import { IUser, Role, UserStatus } from "./user.interface";
 import { User } from "./user.model";
+import { RoleModel } from "../role/role.model";
 import { userSearchableFields } from "./user.constants";
 import AppError from "../../errorHelpers/appError";
 import { envVars } from "../../config/env";
 import { QueryBuilder } from "../../utils/QueryBuilder";
-import {
-  DEFAULT_ROLE_PERMISSIONS,
-  Permission,
-} from "./permissions/permissions.constant";
+import { getPermissionsForRole, hasPermission } from "../../utils/permissions";
 
 const PROTECTED_FIELDS: (keyof IUser | string)[] = [
   "password",
@@ -68,6 +66,50 @@ const countActiveSuperAdmins = async (excludeUserId: string) => {
     status: UserStatus.ACTIVE,
     _id: { $ne: toObjectId(excludeUserId) },
   });
+};
+
+/**
+ * A role name must either be one of the legacy system enum values (always
+ * assignable, even before seedRoles has run) or an active Role document.
+ * Unknown roles would otherwise be stored and fail closed with no permissions.
+ */
+const assertRoleAssignable = async (roleName: string) => {
+  const isLegacySystemRole = (Object.values(Role) as string[]).includes(
+    roleName,
+  );
+  if (isLegacySystemRole) return;
+
+  const exists = await RoleModel.findOne({
+    name: roleName,
+    isDeleted: false,
+  }).select("_id");
+  if (!exists) {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      `Role "${roleName}" does not exist.`,
+    );
+  }
+};
+
+/**
+ * Only a Super Admin may hand out the SUPER_ADMIN role or change the role of
+ * a Super Admin. Otherwise anyone delegated `user:create` / `user:role:update`
+ * could promote themselves or an accomplice to the all-powerful role.
+ */
+const assertSuperAdminRoleGuard = (
+  newRole: string,
+  currentRole: string | undefined,
+  decodedToken?: JwtPayload,
+) => {
+  if (!decodedToken) return; // internal call (seed), not a request
+  if (decodedToken.role === Role.SUPER_ADMIN) return;
+
+  if (newRole === Role.SUPER_ADMIN || currentRole === Role.SUPER_ADMIN) {
+    throw new AppError(
+      httpStatus.FORBIDDEN,
+      "Only a Super Admin can assign or change the Super Admin role.",
+    );
+  }
 };
 
 const buildDateFilter = (query: Record<string, string>) => {
@@ -166,13 +208,14 @@ const createUserService = async (
   );
 
   const assignedRole = role ?? Role.STAFF;
+  await assertRoleAssignable(assignedRole);
+  assertSuperAdminRoleGuard(assignedRole, undefined, decodedToken);
 
   const user = await User.create({
     ...rest,
     email: normalizedEmail,
     password: hashedPassword,
     role: assignedRole,
-    permissions: DEFAULT_ROLE_PERMISSIONS[assignedRole] ?? [],
     passwordChangedAt: new Date(),
     createdBy: decodedToken?.userId
       ? toObjectId(decodedToken.userId)
@@ -269,7 +312,12 @@ const getMe = async (userId: string) => {
     throw new AppError(httpStatus.NOT_FOUND, "User not found.");
   }
 
-  return { data: user };
+  // Effective permissions come from the assigned role (RBAC), replacing the
+  // legacy per-user permissions array which is no longer used.
+  const permissions = await getPermissionsForRole(user.role);
+  const data = { ...user.toObject(), permissions };
+
+  return { data };
 };
 
 const updateUser = async (
@@ -277,13 +325,18 @@ const updateUser = async (
   payload: Partial<IUser>,
   decodedToken: JwtPayload,
 ) => {
-  await assertUserExists(userId);
+  const existingUser = await assertUserExists(userId);
 
-  if (payload.role && decodedToken.role !== Role.SUPER_ADMIN) {
+  // Changing a role needs `user:role:update` (seeded to SUPER_ADMIN only).
+  if (payload.role && !hasPermission(decodedToken, "user:role:update")) {
     throw new AppError(
       httpStatus.FORBIDDEN,
-      "Only Super Admin can change roles.",
+      "You do not have permission to change roles.",
     );
+  }
+  if (payload.role) {
+    await assertRoleAssignable(payload.role);
+    assertSuperAdminRoleGuard(payload.role, existingUser.role, decodedToken);
   }
 
   const sanitizedPayload = stripProtectedFields(payload);
@@ -345,10 +398,18 @@ const updateProfile = async (
 
 const updateUserRole = async (
   userId: string,
-  role: Role,
+  role: string,
   decodedToken: JwtPayload,
 ) => {
   const user = await assertUserExists(userId);
+  if (userId === decodedToken.userId) {
+    throw new AppError(
+      httpStatus.BAD_REQUEST,
+      "You cannot change your own role.",
+    );
+  }
+  await assertRoleAssignable(role);
+  assertSuperAdminRoleGuard(role, user.role, decodedToken);
 
   if (user.role === Role.SUPER_ADMIN && role !== Role.SUPER_ADMIN) {
     const remainingSuperAdmins = await countActiveSuperAdmins(userId);
@@ -365,7 +426,6 @@ const updateUserRole = async (
     userId,
     {
       role,
-      permissions: DEFAULT_ROLE_PERMISSIONS[role] ?? [],
       updatedBy: toObjectId(decodedToken.userId),
     },
     { new: true, runValidators: true },
@@ -411,27 +471,7 @@ const updateUserStatus = async (
   return { data: updatedUser };
 };
 
-const updateUserPermissions = async (
-  userId: string,
-  permissions: Permission[],
-  decodedToken: JwtPayload,
-) => {
-  await assertUserExists(userId);
-
-  const updatedUser = await User.findByIdAndUpdate(
-    userId,
-    {
-      permissions,
-      updatedBy: toObjectId(decodedToken.userId),
-    },
-    { new: true, runValidators: true },
-  );
-
-  return { data: updatedUser };
-};
-
-const changePassword = async (
-  userId: string,
+const changePassword = async (  userId: string,
   oldPassword: string,
   newPassword: string,
 ) => {
@@ -525,7 +565,8 @@ const permanentlyDeleteUser = async (
   userId: string,
   decodedToken: JwtPayload,
 ) => {
-  if (decodedToken.role !== Role.SUPER_ADMIN) {
+  // user:delete:permanent is seeded to SUPER_ADMIN only.
+  if (!hasPermission(decodedToken, "user:delete:permanent")) {
     throw new AppError(
       httpStatus.FORBIDDEN,
       "Only a Super Admin can permanently delete a user.",
@@ -578,7 +619,6 @@ export const UserServices = {
   updateProfile,
   updateUserRole,
   updateUserStatus,
-  updateUserPermissions,
 
   changePassword,
   updateLastLogin,

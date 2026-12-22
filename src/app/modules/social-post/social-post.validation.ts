@@ -10,15 +10,15 @@ const platformValues = Object.values(SocialPlatform) as [string, ...string[]];
 const postStatusValues = Object.values(PostStatus) as [string, ...string[]];
 
 /**
- * Field-level rules only. Cross-field rules (e.g. publishing requires all
- * three assets ready) live in the service, because `validateRequest` needs a
+ * Field-level rules only. Cross-field rules (e.g. publishing needs any two
+ * assets ready) live in the service, because `validateRequest` needs a
  * plain ZodObject.
  */
 export const createPostZodSchema = z.object({
   date: dayString,
   title: z.string().trim().max(200).optional(),
   // No `platforms` here on purpose: where a post goes is decided later, in
-  // "Posted to", once the three assets are ready.
+  // "Posted to", once two of the three assets are ready.
   imageLink: linkField,
   videoLink: linkField,
   contentLink: linkField,

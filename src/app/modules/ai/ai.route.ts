@@ -1,18 +1,18 @@
 import { Router } from "express";
 import { checkAuth } from "../../middlewares/checkAuth";
+import { requirePermission } from "../../middlewares/requirePermission";
 import { validateRequest } from "../../middlewares/validateRequest";
-import { Role } from "../user/user.interface";
 import { AiController } from "./ai.controller";
 import { aiRateLimit } from "./ai.rateLimit";
 import { aiChatZodSchema } from "./ai.validation";
 
 const router = Router();
 
-// Every logged-in role may chat; what data it can see is decided per tool by role,
-// and the personal workspace is admin-only (checked in the service).
+// Every logged-in role may chat; what data it can see is decided per tool by
+// permission, and the personal workspace is admin-only (checked in the service).
 router.post(
   "/chat",
-  checkAuth(...Object.values(Role)),
+  checkAuth(),
   aiRateLimit,
   validateRequest(aiChatZodSchema),
   AiController.chat,
@@ -21,7 +21,8 @@ router.post(
 // Analyzes a limited number of new or changed lead notes per call; repeat while `remaining` > 0.
 router.post(
   "/followup/sync",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN),
+  checkAuth(),
+  requirePermission("ai:followup:sync"),
   aiRateLimit,
   AiController.syncFollowUpInsights,
 );

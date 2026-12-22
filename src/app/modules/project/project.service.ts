@@ -29,10 +29,12 @@ import { Role } from "../user/user.interface";
 import {
   PROJECT_VALUE_FIELDS,
   PROJECT_VALUE_HIDDEN_SELECT,
+  canViewProjectValue,
   sanitizeProjectForRole,
   sanitizeProjectsForRole,
   stripValueQueryForRole,
 } from "../../utils/projectValue";
+import { hasPermission } from "../../utils/permissions";
 import mongoose, { Types, ClientSession } from "mongoose";
 import { FinancialAccount } from "../financial-account/financial-account.model";
 import { applyAccountChange } from "../transaction/ledger.service";
@@ -696,7 +698,8 @@ const createProject = async (
   rawPayload: Partial<IProject>,
   decodedToken?: JwtPayload,
 ) => {
-  const isManager = decodedToken?.role === Role.MANAGER;
+  // Restricted (manager-style) view = no project:value:view permission.
+  const isManager = !canViewProjectValue(decodedToken);
   // Manager can never set money fields
   const payload = isManager ? stripFinancialFields(rawPayload) : rawPayload;
 
@@ -772,7 +775,7 @@ const createProject = async (
     );
 
     return {
-      data: sanitizeProjectForRole(populatedProject, decodedToken?.role),
+      data: sanitizeProjectForRole(populatedProject, decodedToken),
     };
   } finally {
     await session.endSession();
@@ -784,7 +787,8 @@ const updateProject = async (
   rawPayload: Partial<IProject>,
   decodedToken?: JwtPayload,
 ) => {
-  const isManager = decodedToken?.role === Role.MANAGER;
+  // Restricted (manager-style) view = no project:value:view permission.
+  const isManager = !canViewProjectValue(decodedToken);
   // Manager can never change money fields, existing values stay untouched
   const payload = isManager ? stripFinancialFields(rawPayload) : rawPayload;
 
@@ -908,7 +912,7 @@ const updateProject = async (
     );
 
     return {
-      data: sanitizeProjectForRole(populatedProject, decodedToken?.role),
+      data: sanitizeProjectForRole(populatedProject, decodedToken),
     };
   } finally {
     await session.endSession();
@@ -1163,14 +1167,15 @@ const getProjects = async (
   query: Record<string, string>,
   decodedToken?: JwtPayload,
 ) => {
-  const isManager = decodedToken?.role === Role.MANAGER;
+  // Restricted (manager-style) view = no project:value:view permission.
+  const isManager = !canViewProjectValue(decodedToken);
 
   const cleanQuery = sanitizeQuery(query);
   if (isManager) {
     MANAGER_BLOCKED_QUERY_KEYS.forEach((key) => delete cleanQuery[key]);
   }
   // Also blocks sorting and filtering by money for any non-admin role
-  stripValueQueryForRole(cleanQuery, decodedToken?.role);
+  stripValueQueryForRole(cleanQuery, decodedToken);
 
   const dateFilterObj = buildDateFilter(cleanQuery);
 
@@ -1222,7 +1227,7 @@ const getProjects = async (
   ]);
 
   return {
-    data: sanitizeProjectsForRole(data, decodedToken?.role),
+    data: sanitizeProjectsForRole(data, decodedToken),
     meta,
     stats,
   };
@@ -1235,15 +1240,15 @@ const getDeletedProjects = async (
   query: Record<string, string>,
   decodedToken?: JwtPayload,
 ) => {
-  const role = decodedToken?.role;
-  const isAdminLevel = role === Role.SUPER_ADMIN || role === Role.ADMIN;
+  // Money visibility (project:value:view — seeded to SUPER_ADMIN/ADMIN).
+  const valueViewer = canViewProjectValue(decodedToken);
 
   const baseFilter: Record<string, any> = {
     isDeleted: true,
   };
 
-  // Non-admin roles (managers) must not see project money in the trash either
-  const cleanQuery = stripValueQueryForRole(sanitizeQuery(query), role);
+  // Actors without the value permission must not see project money in the trash either
+  const cleanQuery = stripValueQueryForRole(sanitizeQuery(query), decodedToken);
 
   const queryBuilder = new QueryBuilder(
     Project.find(baseFilter),
@@ -1258,14 +1263,14 @@ const getDeletedProjects = async (
     .paginate();
 
   const [data, meta] = await Promise.all([
-    (isAdminLevel ? projectsQuery.build() : projectsQuery.build().select(MANAGER_HIDDEN_FIELDS))
-      .populate(isAdminLevel ? populateOptions : managerPopulateOptions),
+    (valueViewer ? projectsQuery.build() : projectsQuery.build().select(MANAGER_HIDDEN_FIELDS))
+      .populate(valueViewer ? populateOptions : managerPopulateOptions),
 
     queryBuilder.getMeta(),
   ]);
 
   return {
-    data: sanitizeProjectsForRole(data, role),
+    data: sanitizeProjectsForRole(data, decodedToken),
     meta,
   };
 };
@@ -1356,7 +1361,7 @@ const getMyAssignedProjects = async (
 
   const cleanQuery = sanitizeQuery(query);
   DEVELOPER_BLOCKED_QUERY_KEYS.forEach((key) => delete cleanQuery[key]);
-  stripValueQueryForRole(cleanQuery, decodedToken.role);
+  stripValueQueryForRole(cleanQuery, decodedToken);
 
   const dateFilterObj = buildDateFilter(cleanQuery);
 
@@ -1415,7 +1420,7 @@ const getMyAssignedProjects = async (
   ]);
 
   return {
-    data: sanitizeProjectsForRole(data, decodedToken.role),
+    data: sanitizeProjectsForRole(data, decodedToken),
     meta,
     stats: { ...stats, clients },
   };
@@ -1491,9 +1496,10 @@ const updateProjectStatus = async (
 ) => {
   assertValidObjectId(projectId, "Project ID");
 
-  const { role, userId } = decodedToken;
-  const canChangeAny =
-    role === Role.SUPER_ADMIN || role === Role.ADMIN || role === Role.MANAGER;
+  const { userId } = decodedToken;
+  // project:update is seeded to SUPER_ADMIN/ADMIN/MANAGER — anyone else may
+  // only touch projects they are assigned to.
+  const canChangeAny = hasPermission(decodedToken, "project:update");
 
   const filter: Record<string, unknown> = { _id: projectId, isDeleted: false };
   if (!canChangeAny) {
@@ -1535,7 +1541,8 @@ const getProjectById = async (
   projectId: string,
   decodedToken?: JwtPayload,
 ) => {
-  if (decodedToken?.role === Role.MANAGER) {
+  // Managers (without project:value:view) get the restricted view.
+  if (decodedToken?.role === Role.MANAGER && !canViewProjectValue(decodedToken)) {
     assertValidObjectId(projectId, "Project ID");
 
     const managerProject = await Project.findOne({
@@ -1549,11 +1556,11 @@ const getProjectById = async (
       throw new AppError(httpStatus.NOT_FOUND, "Project not found.");
     }
 
-    return { data: sanitizeProjectForRole(managerProject, decodedToken.role) };
+    return { data: sanitizeProjectForRole(managerProject, decodedToken) };
   }
 
-  // Everyone below manager may only open projects they are assigned to
-  if (decodedToken?.role !== Role.SUPER_ADMIN && decodedToken?.role !== Role.ADMIN) {
+  // Everyone below the value viewers may only open projects they are assigned to
+  if (!canViewProjectValue(decodedToken)) {
     assertValidObjectId(projectId, "Project ID");
     assertValidObjectId(decodedToken?.userId, "User ID");
 
@@ -1569,7 +1576,7 @@ const getProjectById = async (
       throw new AppError(httpStatus.NOT_FOUND, "Project not found.");
     }
 
-    return { data: sanitizeProjectForRole(assignedProject, decodedToken!.role) };
+    return { data: sanitizeProjectForRole(assignedProject, decodedToken) };
   }
 
   const project = await assertProjectExists(projectId);
@@ -1577,7 +1584,7 @@ const getProjectById = async (
   await project.populate(populateOptions);
 
   return {
-    data: sanitizeProjectForRole(project, decodedToken?.role),
+    data: sanitizeProjectForRole(project, decodedToken),
   };
 };
 // const updateProject = async (
@@ -1932,10 +1939,9 @@ const permanentlyDeleteProject = async (
   projectId: string,
   decodedToken: JwtPayload,
 ) => {
-  // Must match the route's checkAuth roles and the frontend trash page check
-  const PERMANENT_DELETE_ROLES: string[] = [Role.SUPER_ADMIN, Role.ADMIN];
-
-  if (!PERMANENT_DELETE_ROLES.includes(decodedToken.role)) {
+  // Must match the route's permission and the frontend trash page check.
+  // project:delete:permanent is seeded to SUPER_ADMIN/ADMIN.
+  if (!hasPermission(decodedToken, "project:delete:permanent")) {
     throw new AppError(
       httpStatus.FORBIDDEN,
       "Only a Super Admin or Admin can permanently delete a project.",

@@ -11,6 +11,7 @@ import { runDomainHostingDailyJob } from "./domain-hosting.reminder.service";
 const actorOf = (req: Request): DomainHostingActor => ({
   userId: req.user.userId as string,
   role: req.user.role as string,
+  permissions: req.user.permissions as string[] | undefined,
 });
 
 /** The target type (domain or hosting) is set on the route by setTargetType(). */

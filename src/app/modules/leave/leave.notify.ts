@@ -1,7 +1,7 @@
 /* eslint-disable no-console */
 import { Role } from "../user/user.interface";
 import { NotificationService } from "../notification/notification.service";
-import { ADMIN_ROLES, APPROVER_ROLES, LEAVE_TYPE_LABELS } from "./leave.constant";
+import { LEAVE_TYPE_LABELS } from "./leave.constant";
 import { toDayString } from "./leave.utils";
 
 const LINK = "/dashboard/leave";
@@ -35,13 +35,21 @@ const safely = async (work: () => Promise<unknown>) => {
   }
 };
 
-/** Who can decide a request from this requester (mirrors the approval rules). */
-export const deciderRoles = (requesterRole: string): string[] =>
-  requesterRole === Role.MANAGER ? ADMIN_ROLES : APPROVER_ROLES;
+/**
+ * Permission whose holders may decide a request from this requester (mirrors
+ * the approval rules): a manager's own request goes to admins only, everyone
+ * else's to every approver. The seeded sets match the legacy role lists —
+ * leave:create:staff = SUPER_ADMIN/ADMIN, leave:approve = +MANAGER.
+ */
+export const deciderPermission = (requesterRole: string): string =>
+  requesterRole === Role.MANAGER ? "leave:create:staff" : "leave:approve";
 
 const submitted = (r: RequestInfo) =>
   safely(async () => {
-    const recipients = await NotificationService.recipientsByRole(deciderRoles(r.staffRole), [r.staffId]);
+    const recipients = await NotificationService.recipientsByPermission(
+      deciderPermission(r.staffRole),
+      [r.staffId],
+    );
     await NotificationService.notify(recipients, {
       type: "leave.submitted",
       title: "New leave request",
@@ -76,7 +84,7 @@ const edited = (r: RequestInfo) =>
 
 const recommended = (r: RequestInfo, managerName: string) =>
   safely(async () => {
-    const admins = await NotificationService.recipientsByRole(ADMIN_ROLES);
+    const admins = await NotificationService.recipientsByPermission("leave:create:staff");
     await NotificationService.notify(admins, {
       type: "leave.recommended",
       title: "Recommendation on over-balance leave",

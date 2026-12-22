@@ -1,5 +1,6 @@
 import { Model, Types } from "mongoose";
 import { FinanceActor } from "../../utils/financeScope";
+import { hasPermission } from "../../utils/permissions";
 import { Role } from "../user/user.interface";
 import { User } from "../user/user.model";
 import { Project } from "../project/project.model";
@@ -414,8 +415,6 @@ const monthlyCounts = async (
 /*                              Role builders                                 */
 /* -------------------------------------------------------------------------- */
 
-const ADMIN_ROLES: string[] = [Role.SUPER_ADMIN, Role.ADMIN];
-
 const LEAD_PIPELINE = ["NEW", "CONTACTED", "QUALIFIED", "PROPOSAL_SENT", "NEGOTIATION", "WON", "LOST"];
 
 /** Admins: company-wide money, projects, leads and team. Period figures use the range. */
@@ -704,7 +703,9 @@ const getOverview = async (actor: FinanceActor, query: Record<string, unknown> =
   const range = resolveRange(query);
 
   let body: Body;
-  if (ADMIN_ROLES.includes(actor.role)) {
+  // Admin (money) dashboard = project:value:view, seeded to SUPER_ADMIN/ADMIN —
+  // the old ADMIN_ROLES branch. Custom roles with that permission get it too.
+  if (hasPermission(actor, "project:value:view")) {
     body = await buildAdmin(actor, range);
   } else if (actor.role === Role.MANAGER) {
     body = await buildManager(actor, range);

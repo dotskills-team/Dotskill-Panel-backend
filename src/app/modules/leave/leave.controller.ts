@@ -19,6 +19,7 @@ import {
 const actorOf = (req: Request): LeaveActor => ({
   userId: req.user.userId,
   role: req.user.role,
+  permissions: req.user.permissions,
 });
 
 const idParam = (req: Request, name = "id") => {

@@ -7,6 +7,7 @@ import AppError from "../errorHelpers/appError";
 import { UserStatus } from "../modules/user/user.interface";
 import { verifyToken } from "../utils/jwt";
 import { User } from "../modules/user/user.model";
+import { getPermissionsForRole } from "../utils/permissions";
 
 export const checkAuth =
   (...authRoles: string[]) =>
@@ -38,8 +39,6 @@ export const checkAuth =
         email: verifiedToken.email,
       }).select("_id email role status isDeleted passwordChangedAt");
 
-
-      console.log("user", user);
       if (!user) {
         throw new AppError(httpStatus.UNAUTHORIZED, "Authentication failed.");
       }
@@ -58,13 +57,22 @@ export const checkAuth =
         );
       }
 
-      if (authRoles.length > 0 && !authRoles.includes(verifiedToken.role)) {
+      // Resolve the role from the DB document (already loaded above), not from
+      // the JWT payload — a role change then takes effect on the very next
+      // request instead of when the 1-day access token expires.
+      const effectiveRole = user.role;
+
+      if (authRoles.length > 0 && !authRoles.includes(effectiveRole)) {
         throw new AppError(
           httpStatus.FORBIDDEN,
           "You do not have permission to access this resource.",
         );
       }
 
+      verifiedToken.role = effectiveRole;
+      // Snapshot the effective permissions of the role so services can make
+      // synchronous permission decisions without another DB round-trip.
+      verifiedToken.permissions = await getPermissionsForRole(effectiveRole);
       req.user = verifiedToken;
 
       next();

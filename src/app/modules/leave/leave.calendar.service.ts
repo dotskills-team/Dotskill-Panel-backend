@@ -1,10 +1,8 @@
 import { QueryFilter, Types } from "mongoose";
 import AppError from "../../errorHelpers/appError";
-import { Role } from "../user/user.interface";
+import { getRoleNamesWithPermission, hasPermission } from "../../utils/permissions";
 import { User } from "../user/user.model";
 import {
-  ADMIN_ROLES,
-  APPROVER_ROLES,
   DAY_CONSUMING_TYPES,
   LeaveStatus,
 } from "./leave.constant";
@@ -16,7 +14,8 @@ import { addDays, diffInDays, parseDay, toDayString, todayInBusinessTz } from ".
 
 const MAX_RANGE_DAYS = 93;
 
-const isApprover = (role: string) => APPROVER_ROLES.includes(role);
+// leave:approve is seeded to SUPER_ADMIN/ADMIN/MANAGER (the legacy approvers).
+const isApprover = (actor: LeaveActor) => hasPermission(actor, "leave:approve");
 
 const fullName = (u?: { firstName?: string; lastName?: string } | null) =>
   `${u?.firstName ?? ""} ${u?.lastName ?? ""}`.trim() || "Unknown";
@@ -42,7 +41,7 @@ const assertRange = (from: string, to: string) => {
  */
 const getCalendar = async (actor: LeaveActor, from: string, to: string) => {
   const { start, end } = assertRange(from, to);
-  const approver = isApprover(actor.role);
+  const approver = isApprover(actor);
 
   const filter: QueryFilter<ILeaveRequest> = {
     status: approver ? { $in: [LeaveStatus.APPROVED, LeaveStatus.PENDING] } : LeaveStatus.APPROVED,
@@ -100,7 +99,7 @@ const getConflicts = async (
   actor: LeaveActor,
   q: { from: string; to: string; department?: string; excludeRequestId?: string },
 ) => {
-  if (!isApprover(actor.role)) throw new AppError(403, "Only approvers can check conflicts");
+  if (!isApprover(actor)) throw new AppError(403, "Only approvers can check conflicts");
   const { start, end } = assertRange(q.from, q.to);
 
   const filter: QueryFilter<ILeaveRequest> = {
@@ -152,7 +151,8 @@ const getConflicts = async (
 
 const getDashboardSummary = async (actor: LeaveActor) => {
   const today = todayInBusinessTz();
-  const admin = ADMIN_ROLES.includes(actor.role);
+  // leave:create:staff is seeded to SUPER_ADMIN/ADMIN (the legacy admin roles).
+  const admin = hasPermission(actor, "leave:create:staff");
 
   // Admins do not request leave, so they have no personal balance block.
   const personal = admin
@@ -182,13 +182,15 @@ const getDashboardSummary = async (actor: LeaveActor) => {
         };
       })();
 
-  if (!isApprover(actor.role)) return { personal, team: null };
+  if (!isApprover(actor)) return { personal, team: null };
 
   // Pending items this person could actually act on: not their own, and managers
-  // cannot decide manager/admin requests.
+  // cannot decide requests from anyone who holds leave:approve themselves.
   const blockedRequesters = admin
     ? []
-    : await User.find({ role: { $in: [Role.MANAGER, Role.ADMIN, Role.SUPER_ADMIN] } }).distinct("_id");
+    : await User.find({
+        role: { $in: await getRoleNamesWithPermission("leave:approve") },
+      }).distinct("_id");
   const monthStart = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), 1));
   const monthEnd = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + 1, 0));
 

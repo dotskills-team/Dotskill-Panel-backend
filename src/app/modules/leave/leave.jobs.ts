@@ -1,9 +1,9 @@
 import { Types } from "mongoose";
-import { Role, UserStatus } from "../user/user.interface";
+import { UserStatus } from "../user/user.interface";
 import { User } from "../user/user.model";
 import { NotificationService } from "../notification/notification.service";
+import { getRoleNamesWithPermission } from "../../utils/permissions";
 import {
-  ADMIN_ROLES,
   DAY_CONSUMING_TYPES,
   LEAVE_TYPE_LABELS,
   LeaveStatus,
@@ -11,7 +11,7 @@ import {
 } from "./leave.constant";
 import { LeaveBalance, LeaveRequest } from "./leave.model";
 import { LeaveBalanceService, remainingOf } from "./leave.balance.service";
-import { deciderRoles } from "./leave.notify";
+import { deciderPermission } from "./leave.notify";
 import { LeavePolicyService } from "./leave.policy.service";
 import { addDays, toDayString, todayInBusinessTz } from "./leave.utils";
 
@@ -63,9 +63,10 @@ export const sendStalePendingReminders = async () => {
   let created = 0;
   for (const r of stale) {
     const staff = r.staff as unknown as { _id: Types.ObjectId; firstName?: string; lastName?: string; role?: string };
-    const recipients = await NotificationService.recipientsByRole(deciderRoles(staff.role ?? ""), [
-      staff._id.toString(),
-    ]);
+    const recipients = await NotificationService.recipientsByPermission(
+      deciderPermission(staff.role ?? ""),
+      [staff._id.toString()],
+    );
     const days = Math.floor((Date.now() - (r.createdAt?.getTime() ?? Date.now())) / (24 * 60 * 60 * 1000));
     created += await NotificationService.notify(recipients, {
       type: "leave.stale",
@@ -86,10 +87,12 @@ export const sendStalePendingReminders = async () => {
  */
 export const runYearlyRollover = async (year = todayInBusinessTz().getUTCFullYear()) => {
   const policy = await LeavePolicyService.getPolicy();
+  // Admins (roles holding leave:create:staff) do not take leave.
+  const adminRoles = await getRoleNamesWithPermission("leave:create:staff");
   const members = await User.find({
     isDeleted: false,
     status: UserStatus.ACTIVE,
-    role: { $nin: ADMIN_ROLES as Role[] }, // admins do not take leave
+    role: { $nin: adminRoles },
   }).select("_id");
 
   let processed = 0;

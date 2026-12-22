@@ -1,9 +1,9 @@
 import mongoose, { ClientSession, QueryFilter, Types } from "mongoose";
 import AppError from "../../errorHelpers/appError";
+import { can, hasPermission } from "../../utils/permissions";
 import { Role, UserStatus } from "../user/user.interface";
 import { User } from "../user/user.model";
 import {
-  ADMIN_ROLES,
   ExtraLeaveType,
   HalfDaySession,
   LEAVE_TYPE_RULES,
@@ -30,8 +30,11 @@ import {
 /* Role helpers                                                               */
 /* -------------------------------------------------------------------------- */
 
-const isAdminRole = (role: string) => ADMIN_ROLES.includes(role);
-const isApprover = (role: string) => isAdminRole(role) || role === Role.MANAGER;
+// Permission checks instead of role lists — the seeded sets match the legacy
+// lists exactly: leave:create:staff = SUPER_ADMIN/ADMIN (leave admin),
+// leave:approve = +MANAGER (approvers), leave:recommend = MANAGER.
+const isAdminRole = (actor: LeaveActor) => hasPermission(actor, "leave:create:staff");
+const isApprover = (actor: LeaveActor) => hasPermission(actor, "leave:approve");
 
 const staffPopulate = {
   path: "staff",
@@ -63,23 +66,23 @@ const timelineEntry = (
  *  - staff request       -> manager, admin, super admin
  *  - manager request     -> admin, super admin
  *  - admin request       -> another admin or a super admin
- *  - super admin request -> another super admin
+ *  - super admin request -> another super admin (identity rule, kept as-is)
+ *  Custom roles follow their permissions: a requester who holds leave:approve
+ *  is treated like a manager/admin-level requester.
  */
-const assertCanDecide = (actor: LeaveActor, requesterId: string, requesterRole: string) => {
+const assertCanDecide = async (actor: LeaveActor, requesterId: string, requesterRole: string) => {
   if (actor.userId === requesterId) {
     throw new AppError(403, "You cannot approve or reject your own request");
   }
-  if (!isApprover(actor.role)) {
+  if (!isApprover(actor)) {
     throw new AppError(403, "You are not allowed to decide leave requests");
   }
   if (requesterRole === Role.SUPER_ADMIN && actor.role !== Role.SUPER_ADMIN) {
     throw new AppError(403, "Only another super admin can decide a super admin's request");
   }
-  if (requesterRole === Role.ADMIN && !isAdminRole(actor.role)) {
-    throw new AppError(403, "Only an admin or super admin can decide an admin's request");
-  }
-  if (requesterRole === Role.MANAGER && !isAdminRole(actor.role)) {
-    throw new AppError(403, "Only an admin or super admin can decide a manager's request");
+  const requesterIsApprover = await can({ role: requesterRole }, "leave:approve");
+  if (requesterIsApprover && !isAdminRole(actor)) {
+    throw new AppError(403, "Only an admin or super admin can decide a manager's or admin's request");
   }
 };
 
@@ -180,7 +183,7 @@ const assertTiming = (
   const isPast = data.startDate.getTime() < today.getTime();
 
   if (isPast) {
-    if (policy.allowPastDateRequestsAdminOnly && !isAdminRole(actor.role)) {
+    if (policy.allowPastDateRequestsAdminOnly && !isAdminRole(actor)) {
       throw new AppError(400, "Past dates can only be added by an admin");
     }
   }
@@ -264,7 +267,7 @@ const approveInSession = async (
   const requester = await User.findById(request.staff).select("role").session(session);
   if (!requester) throw new AppError(404, "Staff member not found");
 
-  assertCanDecide(actor, request.staff.toString(), requester.role);
+  await assertCanDecide(actor, request.staff.toString(), requester.role);
 
   const year = request.startDate.getUTCFullYear();
   const balance = await LeaveBalanceService.getOrCreateBalance(request.staff, year, session);
@@ -272,7 +275,7 @@ const approveInSession = async (
 
   if (extraDays > 0) {
     // Over-balance: admin / super admin only, and a decision plus comment are mandatory.
-    if (!isAdminRole(actor.role)) {
+    if (!isAdminRole(actor)) {
       throw new AppError(403, "This request is over balance. Only an admin can approve it");
     }
     if (!options.extraLeaveType || !options.extraApprovalNote) {
@@ -373,7 +376,7 @@ const nameOf = async (userId: string) => {
 
 /** Admins and super admins do not request leave. An admin records theirs via another admin if needed. */
 const assertCanRequestLeave = (actor: LeaveActor) => {
-  if (isAdminRole(actor.role)) {
+  if (isAdminRole(actor)) {
     throw new AppError(403, "Admins do not need to request leave");
   }
 };
@@ -434,7 +437,7 @@ const createForStaff = async (
     extraApprovalNote?: string;
   },
 ) => {
-  if (!isAdminRole(actor.role)) throw new AppError(403, "Only an admin can add leave for staff");
+  if (!isAdminRole(actor)) throw new AppError(403, "Only an admin can add leave for staff");
   if (input.staffId === actor.userId) {
     throw new AppError(400, "Use the normal request form for your own leave");
   }
@@ -520,10 +523,10 @@ const rejectRequest = async (
 
     const requester = await User.findById(request.staff).select("role").session(session);
     if (!requester) throw new AppError(404, "Staff member not found");
-    assertCanDecide(actor, request.staff.toString(), requester.role);
+    await assertCanDecide(actor, request.staff.toString(), requester.role);
 
     // Managers cannot decide over-balance requests, rejection included.
-    if (!isAdminRole(actor.role)) {
+    if (!isAdminRole(actor)) {
       const balance = await LeaveBalanceService.getOrCreateBalance(
         request.staff,
         request.startDate.getUTCFullYear(),
@@ -566,7 +569,7 @@ const cancelRequest = async (id: string, actor: LeaveActor) => {
 };
 
 const recommendRequest = async (id: string, actor: LeaveActor, note: string) => {
-  if (actor.role !== Role.MANAGER) {
+  if (!hasPermission(actor, "leave:recommend")) {
     throw new AppError(403, "Only managers add recommendations");
   }
   const request = await LeaveRequest.findById(id);
@@ -608,7 +611,7 @@ const updateRequest = async (
     note?: string;
   },
 ) => {
-  if (!isApprover(actor.role)) throw new AppError(403, "You are not allowed to edit requests");
+  if (!isApprover(actor)) throw new AppError(403, "You are not allowed to edit requests");
 
   await runInTransaction(async (session) => {
     const request = await LeaveRequest.findById(id).session(session);
@@ -623,7 +626,7 @@ const updateRequest = async (
     const requester = await User.findById(request.staff).select("role").session(session);
     if (!requester) throw new AppError(404, "Staff member not found");
     // Managers only handle staff requests; admins handle everyone's.
-    if (!isAdminRole(actor.role) && isApprover(requester.role)) {
+    if (!isAdminRole(actor) && (await can({ role: requester.role }, "leave:approve"))) {
       throw new AppError(403, "Only an admin can edit a manager's or admin's request");
     }
 
@@ -660,7 +663,7 @@ const updateRequest = async (
     const { paidDays, extraDays } = splitDays(merged.leaveType, merged.totalDays, remainingOf(balance));
 
     if (wasApproved && extraDays > 0) {
-      if (!isAdminRole(actor.role)) {
+      if (!isAdminRole(actor)) {
         throw new AppError(403, "This edit makes the request over balance. Only an admin can do that");
       }
       const extraLeaveType = payload.extraLeaveType ?? request.extraLeaveType;
@@ -745,7 +748,7 @@ const listRequests = async (query: ListQuery, actor: LeaveActor) => {
 
   const filter: QueryFilter<ILeaveRequest> = {};
   // Staff only ever see their own requests, whatever the query says.
-  if (!isApprover(actor.role) || query.mine === "true") filter.staff = actor.userId;
+  if (!isApprover(actor) || query.mine === "true") filter.staff = actor.userId;
   else if (query.mine === "false") filter.staff = { $ne: actor.userId };
   else if (query.staff) filter.staff = query.staff;
 
@@ -773,7 +776,7 @@ const getRequest = async (id: string, actor: LeaveActor) => {
   if (!request) throw new AppError(404, "Leave request not found");
 
   const staffId = (request.staff as unknown as { _id: Types.ObjectId })._id.toString();
-  if (!isApprover(actor.role) && staffId !== actor.userId) {
+  if (!isApprover(actor) && staffId !== actor.userId) {
     throw new AppError(403, "You can only view your own requests");
   }
   return request;

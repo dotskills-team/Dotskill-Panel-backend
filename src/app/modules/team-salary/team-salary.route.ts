@@ -1,120 +1,88 @@
 import { Router } from "express";
 
 import { TeamSalaryControllers } from "./team-salary.controller";
-import { Role } from "../user/user.interface";
 
 import { checkAuth } from "../../middlewares/checkAuth";
-import { Permission } from "../user/permissions/permissions.constant";
+import { requirePermission } from "../../middlewares/requirePermission";
 
 const router = Router();
 
 router.get(
   "/summary",
-  checkAuth(
-    Role.SUPER_ADMIN,
-    Role.ADMIN,
-    Role.MANAGER,
-  ),
+  checkAuth(),
+  requirePermission("team-salary:view"),
   TeamSalaryControllers.getSalarySummary,
 );
 
 router.post(
   "/generate",
-  checkAuth(
-    Role.SUPER_ADMIN,
-    Role.ADMIN,
-    Role.MANAGER,
-  ),
+  checkAuth(),
+  requirePermission("team-salary:create"),
   TeamSalaryControllers.generateMonthlySalary,
 );
 
 router.patch(
   "/:id",
-  checkAuth(
-    Role.SUPER_ADMIN,
-    Role.ADMIN,
-    Role.MANAGER,
-  ),
+  checkAuth(),
+  requirePermission("team-salary:update"),
   TeamSalaryControllers.updateTeamSalary,
 );
 
 router.post(
   "/",
-  checkAuth(
-    Role.SUPER_ADMIN,
-    Role.ADMIN,
-    Role.MANAGER,
-  ),
+  checkAuth(),
+  requirePermission("team-salary:create"),
   TeamSalaryControllers.createTeamSalary,
 );
 
 router.get(
   "/",
-  checkAuth(
-    Role.SUPER_ADMIN,
-    Role.ADMIN,
-    Role.MANAGER,
-  ),
+  checkAuth(),
+  requirePermission("team-salary:view"),
   TeamSalaryControllers.getTeamSalaries,
 );
 
 // Must be declared BEFORE "/:id"
 router.get(
   "/my-salaries",
-  checkAuth(
-    Role.MANAGER,
-    Role.DEVELOPER,
-    Role.DESIGNER,
-    Role.SALES_MARKETING,
-    Role.MARKETING_SALES_LEAD,
-    Role.VIDEO_EDITOR,
-    Role.STAFF,
-  ),
+  checkAuth(),
+  requirePermission("team-salary:my:view"),
   TeamSalaryControllers.getMySalaries,
 );
 
 router.get(
   "/user/:userId",
-  checkAuth(
-    Role.SUPER_ADMIN,
-    Role.ADMIN,
-    Role.MANAGER,
-  ),
+  checkAuth(),
+  requirePermission("team-salary:view"),
   TeamSalaryControllers.getUserSalaryHistory,
 );
 
 router.post(
   "/:id/payment",
-  checkAuth(
-    Role.SUPER_ADMIN,
-    Role.ADMIN,
-  ),
+  checkAuth(),
+  requirePermission("team-salary:pay"),
   TeamSalaryControllers.createSalaryPayment,
 );
 
 router.patch(
   "/:id/cancel",
-  checkAuth(
-    Role.SUPER_ADMIN,
-    Role.ADMIN,
-  ),
+  checkAuth(),
+  requirePermission("team-salary:pay"),
   TeamSalaryControllers.cancelTeamSalary,
 );
 
 router.delete(
   "/:id",
-  checkAuth(Role.ADMIN, Role.SUPER_ADMIN),
+  checkAuth(),
+  requirePermission("team-salary:delete"),
   TeamSalaryControllers.deleteTeamSalary,
 );
 
 
 router.get(
   "/:id",
-  checkAuth(
-    Role.SUPER_ADMIN,
-    Role.ADMIN,
-    Role.MANAGER,
-  ),
+  checkAuth(),
+  requirePermission("team-salary:view"),
   TeamSalaryControllers.getTeamSalaryById,
 );
 

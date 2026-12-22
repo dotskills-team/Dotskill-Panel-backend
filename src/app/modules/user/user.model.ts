@@ -65,9 +65,11 @@ const userSchema = new Schema<IUser>(
       default: "",
     },
 
+    // Role NAME from the dynamic Role collection (modules/role): no enum, so
+    // custom roles can be stored. Existence is checked in the user service.
     role: {
       type: String,
-      enum: Object.values(Role),
+      trim: true,
       default: Role.STAFF,
       index: true,
     },

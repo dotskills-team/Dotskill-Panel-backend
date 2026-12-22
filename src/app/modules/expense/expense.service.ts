@@ -9,7 +9,8 @@ import { ExpenseCategory } from "../expense-category/expense-category.model";
 import mongoose from "mongoose";
 import { applyAccountChange } from "../transaction/ledger.service";
 import { TRANSACTION_TYPE } from "../transaction/transaction.constant";
-import { FinanceActor, isFinanceAdmin } from "../../utils/financeScope";
+import { FinanceActor } from "../../utils/financeScope";
+import { hasPermission } from "../../utils/permissions";
 
 /** Every user, admins included, may only spend from a financial account they own. */
 const assertCanUseAccount = async (
@@ -135,7 +136,10 @@ const createExpense = async (payload: Partial<IExpense>, actor: FinanceActor) =>
 // Admins see every expense; everyone else sees only the expenses they created.
 // `mineOnly` narrows the list to the caller's own expenses, even for admins.
 const expenseScope = (actor: FinanceActor, mineOnly = false) =>
-  mineOnly || !isFinanceAdmin(actor.role) ? { createdBy: actor.userId } : {};
+  // expense:view:all is seeded to SUPER_ADMIN/ADMIN.
+  mineOnly || !hasPermission(actor, "expense:view:all")
+    ? { createdBy: actor.userId }
+    : {};
 
 const creatorPopulate = { path: "createdBy", select: "firstName lastName email role" };
 
@@ -321,7 +325,7 @@ const getExpenseSummary = async (query: Record<string, unknown>, actor: FinanceA
   const mineOnly = query.mine === "true" || query.mine === true;
 
   const match: Record<string, unknown> = { isDeleted: false };
-  if (mineOnly || !isFinanceAdmin(actor.role)) {
+  if (mineOnly || !hasPermission(actor, "expense:view:all")) {
     match.createdBy = new mongoose.Types.ObjectId(actor.userId);
   }
 

@@ -4,7 +4,6 @@ import { Model } from "mongoose";
 
 import {
   EXPIRING_SOON_DAYS,
-  NOTIFICATION_ROLES,
   REMINDER_DAYS,
   RenewalStatus,
   TargetType,
@@ -14,6 +13,7 @@ import { Hosting } from "./hosting.model";
 import { ReminderNotification } from "./reminder-notification.model";
 import { getDaysLeft } from "./domain-hosting.utils";
 import { deriveStatus } from "./domain-hosting.service";
+import { getRoleNamesWithPermission } from "../../utils/permissions";
 
 export interface ReminderJobResult {
   statusesUpdated: number;
@@ -63,6 +63,10 @@ export const runDomainHostingDailyJob = async (now: Date = new Date()): Promise<
 
   let statusesUpdated = 0;
   let notificationsCreated = 0;
+
+  // Reminders go to every role that can reveal credentials: SUPER_ADMIN and
+  // ADMIN by default, plus any custom role granted domain-hosting:reveal.
+  const audience = await getRoleNamesWithPermission("domain-hosting:reveal");
 
   const targets: Array<[TargetType, Model<any>]> = [
     [TargetType.DOMAIN, Domain],
@@ -118,7 +122,7 @@ export const runDomainHostingDailyJob = async (now: Date = new Date()): Promise<
                 daysBefore,
                 title,
                 message,
-                audience: NOTIFICATION_ROLES,
+                audience,
                 readBy: [],
               },
             },

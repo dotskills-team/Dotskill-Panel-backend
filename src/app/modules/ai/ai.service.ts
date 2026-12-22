@@ -77,8 +77,8 @@ const chat = async (actor: JwtPayload, payload: IAiChatPayload): Promise<IAiChat
     content: message,
   });
 
-  // Business gets role-filtered read-only tools; personal gets none.
-  const tools: AiTool[] = workspace === AI_WORKSPACE.BUSINESS ? getToolsForRole(role) : [];
+  // Business gets permission-filtered read-only tools; personal gets none.
+  const tools: AiTool[] = workspace === AI_WORKSPACE.BUSINESS ? getToolsForRole(actor) : [];
   const system = buildSystemPrompt({ workspace, role, toolNames: tools.map((t) => t.name) });
 
   const toolsUsed: string[] = [];

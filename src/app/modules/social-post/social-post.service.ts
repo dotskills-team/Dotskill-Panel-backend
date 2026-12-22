@@ -1,10 +1,10 @@
 import { Types } from "mongoose";
 import AppError from "../../errorHelpers/appError";
 import { QueryBuilder } from "../../utils/QueryBuilder";
-import { AssetKind, PostStatus, SocialPlatform } from "./social-post.constant";
+import { AssetKind, MIN_READY_ASSETS, PostStatus, SocialPlatform } from "./social-post.constant";
 import { SocialActor } from "./social-post.interface";
 import { SocialPost, SocialSpecialDay } from "./social-post.model";
-import { ASSET_FLAG, deriveStatus, parseDay } from "./social-post.utils";
+import { ASSET_FLAG, deriveStatus, isPublishable, parseDay } from "./social-post.utils";
 
 const populateOptions = [
   { path: "createdBy", select: "firstName lastName email role" },
@@ -145,15 +145,19 @@ const toggleAsset = async (
 };
 
 /**
- * Tick / untick the platforms the post has actually gone out on — this * replaces the old "mark as published" button: one tick (with all three
+ * Tick / untick the platforms the post has actually gone out on. This replaces
+ * the old "mark as published" button: one tick (with any two of the three
  * assets ready) makes the post PUBLISHED, unticking everything puts it back to
  * READY_FOR_PUBLISH.
  */
 const setPostedTo = async (id: string, platforms: SocialPlatform[], actor: SocialActor) => {
   const post = await loadPost(id);
 
-  if (!(post.imageReady && post.videoReady && post.contentReady)) {
-    throw new AppError(400, "Image, video and content must all be ready before posting");
+  if (!isPublishable(post)) {
+    throw new AppError(
+      400,
+      `At least ${MIN_READY_ASSETS} of image, video and content must be ready before posting`,
+    );
   }
 
   post.platforms = [...new Set(platforms)];

@@ -4,11 +4,11 @@ import AppError from "../../errorHelpers/appError";
 import { checkAuth } from "../../middlewares/checkAuth";
 import { catchAsync } from "../../utils/catchAsync";
 import { sendResponse } from "../../utils/sendResponse";
-import { Role } from "../user/user.interface";
 import { NotificationService } from "./notification.service";
 
 const router = Router();
-const everyone = checkAuth(...Object.values(Role));
+// Notifications are self-service: every authenticated user (any role).
+const everyone = checkAuth();
 
 router.get(
   "/",

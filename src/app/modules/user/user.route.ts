@@ -3,8 +3,8 @@ import { Router } from "express";
 import { UserControllers } from "./user.controller";
 import { validateRequest } from "../../middlewares/validateRequest";
 import { checkAuth } from "../../middlewares/checkAuth";
+import { requirePermission } from "../../middlewares/requirePermission";
 
-import { Role } from "./user.interface";
 import { imageUpload } from "../../config/multer.config";
 
 import {
@@ -13,7 +13,6 @@ import {
   updateProfileValidationSchema,
   updateRoleValidationSchema,
   updateStatusValidationSchema,
-  updatePermissionsValidationSchema,
   changePasswordValidationSchema,
 } from "./user.validation";
 import type { AnyZodObject } from "zod";
@@ -39,72 +38,75 @@ router.patch(
 
 router.post(
   "/create",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN),
+  checkAuth(),
+  requirePermission("user:create"),
   validateRequest(createUserValidationSchema),
   UserControllers.createUser,
 );
 
 router.get(
   "/",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER),
+  checkAuth(),
+  requirePermission("user:view"),
   UserControllers.getUsers,
 );
 
 router.get(
   "/trash",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN),
+  checkAuth(),
+  requirePermission("user:trash:view"),
   UserControllers.getDeletedUsers,
 );
 
 router.get(
   "/:id",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN, Role.MANAGER),
+  checkAuth(),
+  requirePermission("user:view"),
   UserControllers.getUserById,
 );
 
 router.patch(
   "/:id",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN),
+  checkAuth(),
+  requirePermission("user:update"),
   validateRequest(updateUserValidationSchema),
   UserControllers.updateUser,
 );
 
 router.patch(
   "/:id/role",
-  checkAuth(Role.SUPER_ADMIN),
+  checkAuth(),
+  requirePermission("user:role:update"),
   validateRequest(updateRoleValidationSchema),
   UserControllers.updateUserRole,
 );
 
 router.patch(
   "/:id/status",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN),
+  checkAuth(),
+  requirePermission("user:status:update"),
   validateRequest(updateStatusValidationSchema),
   UserControllers.updateUserStatus,
 );
 
 router.patch(
-  "/:id/permissions",
-  checkAuth(Role.SUPER_ADMIN),
-  validateRequest(updatePermissionsValidationSchema),
-  UserControllers.updateUserPermissions,
-);
-
-router.patch(
   "/:id/soft-delete",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN),
+  checkAuth(),
+  requirePermission("user:delete"),
   UserControllers.softDeleteUser,
 );
 
 router.patch(
   "/:id/restore",
-  checkAuth(Role.SUPER_ADMIN),
+  checkAuth(),
+  requirePermission("user:restore"),
   UserControllers.restoreUser,
 );
 
 router.delete(
   "/:id/permanent",
-  checkAuth(Role.SUPER_ADMIN),
+  checkAuth(),
+  requirePermission("user:delete:permanent"),
   UserControllers.permanentlyDeleteUser,
 );
 

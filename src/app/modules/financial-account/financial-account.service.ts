@@ -7,7 +7,8 @@ import { FINANCIAL_ACCOUNT_SEARCHABLE_FIELDS } from "./financial-account.constan
 import { User } from "../user/user.model";
 import { Project } from "../project/project.model";
 import { Loan } from "../loan/loan.model";
-import { FinanceActor, isFinanceAdmin } from "../../utils/financeScope";
+import { FinanceActor } from "../../utils/financeScope";
+import { hasPermission } from "../../utils/permissions";
 // const createFinancialAccount = async (
 //   payload: Partial<IFinancialAccount>,
 //   userId: string,
@@ -46,7 +47,10 @@ const createFinancialAccount = async (
 // Admins can opt in to every account with scope=all (the Financial Accounts page).
 // Everyone else, and admins without scope=all (My Accounts page), only get their own.
 const accountScope = (actor: FinanceActor, scope?: unknown) =>
-  scope === "all" && isFinanceAdmin(actor.role) ? {} : { ownerId: actor.userId };
+  // financial-account:view:all is seeded to SUPER_ADMIN/ADMIN.
+  scope === "all" && hasPermission(actor, "financial-account:view:all")
+    ? {}
+    : { ownerId: actor.userId };
 
 /** IDs of the accounts owned by the caller. Used to scope transactions and loans. */
 const getOwnedAccountIds = async (actor: FinanceActor) => {

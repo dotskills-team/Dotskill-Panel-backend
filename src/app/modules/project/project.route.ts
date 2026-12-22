@@ -2,6 +2,10 @@ import { Router } from "express";
 
 import { ProjectControllers } from "./project.controller";
 import { checkAuth } from "../../middlewares/checkAuth";
+import {
+  requireAnyPermission,
+  requirePermission,
+} from "../../middlewares/requirePermission";
 import { validateRequest } from "../../middlewares/validateRequest";
 import {
   createProjectValidationSchema,
@@ -9,103 +13,98 @@ import {
   updateProjectStatusValidationSchema,
   updateProjectValidationSchema,
 } from "./project.validation";
-import { Role } from "../user/user.interface";
 
 const router = Router();
 
 router.post(
   "/create",
-  checkAuth(
-    Role.SUPER_ADMIN,
-    Role.ADMIN,
-    Role.MANAGER,
-  ),
+  checkAuth(),
+  requirePermission("project:create"),
   validateRequest(createProjectValidationSchema),
   ProjectControllers.createProject,
 );
 
 router.get(
   "/",
-  checkAuth(
-    Role.SUPER_ADMIN,
-    Role.ADMIN,
-    Role.MANAGER,
-  ),
+  checkAuth(),
+  requirePermission("project:view"),
   ProjectControllers.getProjects,
 );
 
 router.get(
   "/trash",
-  checkAuth(
-    Role.SUPER_ADMIN,
-    Role.ADMIN,
-    Role.MANAGER,
-  ),
+  checkAuth(),
+  requirePermission("project:trash:view"),
   ProjectControllers.getDeletedProjects,
 );
 
 router.get(
   "/my-projects",
   checkAuth(),
+  requirePermission("project:my:view"),
   ProjectControllers.getMyAssignedProjects,
 );
 
 // Any logged-in staff member, own commissions only. Must stay above "/:id".
-router.get("/my-commissions", checkAuth(), ProjectControllers.getMyCommissions);
+router.get(
+  "/my-commissions",
+  checkAuth(),
+  requirePermission("commission:my:view"),
+  ProjectControllers.getMyCommissions,
+);
 
-// Any logged-in staff; the service limits non-managers to assigned projects
-router.get("/:id", checkAuth(), ProjectControllers.getProjectById);
+// Assigned staff (project:my:view) and project managers (project:view); the
+// service limits everyone else to assigned projects.
+router.get(
+  "/:id",
+  checkAuth(),
+  requireAnyPermission("project:my:view", "project:view"),
+  ProjectControllers.getProjectById,
+);
 
-// Any logged-in staff; the service limits non-managers to assigned projects
+// Assigned staff and project editors; the service limits non-managers to assigned projects.
 router.patch(
   "/:id/status",
   checkAuth(),
+  requireAnyPermission("project:my:view", "project:update"),
   validateRequest(updateProjectStatusValidationSchema),
   ProjectControllers.updateProjectStatus,
 );
 
 router.patch(
   "/:id",
-  checkAuth(
-    Role.SUPER_ADMIN,
-    Role.ADMIN,
-    Role.MANAGER,
-  ),
+  checkAuth(),
+  requirePermission("project:update"),
   validateRequest(updateProjectValidationSchema),
   ProjectControllers.updateProject,
 );
 
 router.patch(
   "/:id/trash",
-  checkAuth(
-    Role.SUPER_ADMIN,
-    Role.ADMIN,
-  ),
+  checkAuth(),
+  requirePermission("project:delete"),
   ProjectControllers.softDeleteProject,
 );
 
 router.patch(
   "/:id/restore",
-  checkAuth(
-    Role.SUPER_ADMIN,
-    Role.ADMIN,
-  ),
+  checkAuth(),
+  requirePermission("project:restore"),
   ProjectControllers.restoreProject,
 );
 
 router.post(
   "/:id/send-invoice",
-  checkAuth(Role.SUPER_ADMIN, Role.ADMIN), 
+  checkAuth(),
+  requirePermission("project:invoice:send"),
   validateRequest(sendInvoiceValidationSchema),
   ProjectControllers.sendProjectInvoice,
 );
 
 router.delete(
   "/:id/delete",
-  checkAuth(
-    Role.SUPER_ADMIN,
-    Role.ADMIN,
-  ),
+  checkAuth(),
+  requirePermission("project:delete:permanent"),
   ProjectControllers.permanentDeleteProject,
 );
 
