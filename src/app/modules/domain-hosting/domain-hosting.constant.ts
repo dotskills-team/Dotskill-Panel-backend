@@ -15,6 +15,12 @@ export enum PaidBy {
   CLIENT = "client",
 }
 
+/** Whose registrar / panel account the service was bought from. */
+export enum AccountOwner {
+  COMPANY = "company",
+  CLIENT = "client",
+}
+
 export enum HostingType {
   SHARED = "shared",
   VPS = "vps",

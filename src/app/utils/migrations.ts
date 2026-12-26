@@ -2,6 +2,7 @@ import mongoose from "mongoose";
 
 import { RoleModel } from "../modules/role/role.model";
 import { SELF_SERVICE_PERMISSIONS } from "../modules/role/permission.catalog";
+import { Domain } from "../modules/domain-hosting/domain.model";
 import { SocialPost } from "../modules/social-post/social-post.model";
 import { MIN_READY_ASSETS } from "../modules/social-post/social-post.constant";
 import { invalidateRoleCache } from "./permissions";
@@ -101,11 +102,28 @@ const recomputeSocialPostStatus = async () => {
   console.log(`[migration] social post status: checked ${result.matchedCount} post(s).`);
 };
 
+/**
+ * Domain names are optional now. The old unique index treats every empty name as
+ * a duplicate, so it is replaced by one that only compares names that are set.
+ */
+const allowDomainsWithoutName = async () => {
+  await Domain.collection.createIndex(
+    { domainName: 1 },
+    { name: "domainName_unique_if_set", unique: true, partialFilterExpression: { domainName: { $gt: "" } } },
+  );
+  const indexes = await Domain.collection.indexes();
+  if (indexes.some((index) => index.name === "domainName_1")) {
+    await Domain.collection.dropIndex("domainName_1");
+  }
+  console.log("[migration] domain name index replaced.");
+};
+
 // Order matters: the rename must come before anything that saves posts.
 const MIGRATIONS: Migration[] = [
   { id: "2026-12-self-service-permissions", run: grantSelfServicePermissions },
   { id: "2026-12-social-medium-platform", run: renameGoogleBusinessToMedium },
   { id: "2026-12-social-two-of-three-ready", run: recomputeSocialPostStatus },
+  { id: "2026-12-optional-domain-name", run: allowDomainsWithoutName },
 ];
 
 export const runStartupMigrations = async (): Promise<void> => {

@@ -1,5 +1,6 @@
 import { Types } from "mongoose";
 import {
+  AccountOwner,
   BillingCycle,
   ContactMethod,
   HostingType,
@@ -14,6 +15,13 @@ import type { IEncryptedSecret } from "../../utils/credentialCrypto";
 /* Domain                                                                     */
 /* -------------------------------------------------------------------------- */
 
+/** A buyer who only took domain / hosting from us, so there is no project. */
+export interface IServiceCustomer {
+  name?: string;
+  phone?: string;
+  email?: string;
+}
+
 export interface IDomainCredentials {
   loginUrl?: string;
   username?: string;
@@ -25,17 +33,21 @@ export interface IDomainCredentials {
 export interface IDomain {
   _id?: Types.ObjectId;
 
-  project: Types.ObjectId;
+  project?: Types.ObjectId | null;
+  customer?: IServiceCustomer | null;
+  accountOwner?: AccountOwner;
+  vat?: number;
+  termMonths?: number | null;
   client?: Types.ObjectId | null;
   /** Snapshot of the client name, kept even if the client is later renamed or deleted. */
   clientName: string;
 
-  domainName: string;
+  domainName?: string;
   registrar?: string;
   registrarUrl?: string;
 
   purchaseDate?: Date | null;
-  expiryDate: Date;
+  expiryDate?: Date | null;
 
   purchasePrice?: number;
   renewalPrice?: number;
@@ -81,7 +93,11 @@ export interface IHostingCredential {
 export interface IHosting {
   _id?: Types.ObjectId;
 
-  project: Types.ObjectId;
+  project?: Types.ObjectId | null;
+  customer?: IServiceCustomer | null;
+  accountOwner?: AccountOwner;
+  vat?: number;
+  termMonths?: number | null;
   client?: Types.ObjectId | null;
   clientName: string;
 
@@ -97,7 +113,7 @@ export interface IHosting {
   controlPanelUrl?: string;
 
   purchaseDate?: Date | null;
-  expiryDate: Date;
+  expiryDate?: Date | null;
   billingCycle?: BillingCycle;
 
   purchasePrice?: number;

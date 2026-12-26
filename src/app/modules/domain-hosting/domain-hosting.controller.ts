@@ -68,17 +68,33 @@ const deleteTarget = catchAsync(async (req, res) => {
   });
 });
 
-/* ------------------------------------ Domain ------------------------------------ */
+/* --------------------------------- Single form ---------------------------------- */
 
-const createDomain = catchAsync(async (req, res) => {
-  const result = await DomainHostingService.createDomain(req.body, actorOf(req));
+const createRecords = catchAsync(async (req, res) => {
+  await DomainHostingService.createRecords(req.body, actorOf(req));
   sendResponse(res, {
     statusCode: StatusCodes.CREATED,
     success: true,
-    message: "Domain created successfully",
+    message: "Saved successfully",
+    data: null,
+  });
+});
+
+const listRecords = catchAsync(async (req, res) => {
+  const { result, meta } = await DomainHostingService.listRecords(
+    req.query as Record<string, unknown>,
+    actorOf(req),
+  );
+  sendResponse(res, {
+    statusCode: StatusCodes.OK,
+    success: true,
+    message: "Records retrieved successfully",
+    meta,
     data: result,
   });
 });
+
+/* ------------------------------------ Domain ------------------------------------ */
 
 const updateDomain = catchAsync(async (req, res) => {
   const result = await DomainHostingService.updateDomain(
@@ -95,16 +111,6 @@ const updateDomain = catchAsync(async (req, res) => {
 });
 
 /* ----------------------------------- Hosting ------------------------------------ */
-
-const createHosting = catchAsync(async (req, res) => {
-  const result = await DomainHostingService.createHosting(req.body, actorOf(req));
-  sendResponse(res, {
-    statusCode: StatusCodes.CREATED,
-    success: true,
-    message: "Hosting record created successfully",
-    data: result,
-  });
-});
 
 const updateHosting = catchAsync(async (req, res) => {
   const result = await DomainHostingService.updateHosting(
@@ -230,9 +236,9 @@ export const DomainHostingController = {
   listTargets,
   getTarget,
   deleteTarget,
-  createDomain,
+  createRecords,
+  listRecords,
   updateDomain,
-  createHosting,
   updateHosting,
   renewTarget,
   addLog,

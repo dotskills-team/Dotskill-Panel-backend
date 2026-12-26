@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  AccountOwner,
   BillingCycle,
   ContactMethod,
   HostingType,
@@ -30,6 +31,21 @@ const currencyField = z
   .max(5)
   .optional();
 
+const customerSchema = z.object({
+  name: z.string().trim().max(150).optional(),
+  phone: z.string().trim().max(50).optional(),
+  email: z.string().trim().max(200).optional(),
+});
+
+/** Fields shared by domains and hosting. `customer` is used when there is no project. */
+const serviceFields = {
+  project: objectId.nullable().optional(),
+  customer: customerSchema.nullable().optional(),
+  accountOwner: z.nativeEnum(AccountOwner).optional(),
+  vat: priceField,
+  termMonths: z.number().int().min(1).max(120).nullable().optional(),
+};
+
 /* -------------------------------------------------------------------------- */
 /* Domain                                                                     */
 /* -------------------------------------------------------------------------- */
@@ -45,18 +61,18 @@ const domainCredentialsSchema = z
   .optional();
 
 const domainBaseSchema = z.object({
-  project: objectId,
+  ...serviceFields,
   domainName: z
     .string()
     .trim()
     .toLowerCase()
-    .min(3, "Domain name is required")
     .max(253)
-    .regex(domainNamePattern, "Enter a valid domain name, e.g. example.com"),
+    .refine((v) => v === "" || domainNamePattern.test(v), "Enter a valid domain name, e.g. example.com")
+    .optional(),
   registrar: z.string().trim().max(150).optional(),
   registrarUrl: z.string().trim().max(500).optional(),
   purchaseDate: optionalDate,
-  expiryDate: dateString,
+  expiryDate: optionalDate,
   purchasePrice: priceField,
   renewalPrice: priceField,
   currency: currencyField,
@@ -69,8 +85,6 @@ const domainBaseSchema = z.object({
   status: z.nativeEnum(RenewalStatus).optional(),
   notes: z.string().trim().max(2000).optional(),
 });
-
-export const createDomainZodSchema = domainBaseSchema;
 
 export const updateDomainZodSchema = domainBaseSchema.partial();
 
@@ -91,7 +105,7 @@ const hostingCredentialSchema = z.object({
 });
 
 const hostingBaseSchema = z.object({
-  project: objectId,
+  ...serviceFields,
   linkedDomains: z.array(objectId).max(50).optional(),
   hostingType: z.nativeEnum(HostingType).optional(),
   provider: z.string().trim().max(150).optional(),
@@ -101,7 +115,7 @@ const hostingBaseSchema = z.object({
   controlPanel: z.string().trim().max(100).optional(),
   controlPanelUrl: z.string().trim().max(500).optional(),
   purchaseDate: optionalDate,
-  expiryDate: dateString,
+  expiryDate: optionalDate,
   billingCycle: z.nativeEnum(BillingCycle).optional(),
   purchasePrice: priceField,
   renewalPrice: priceField,
@@ -112,9 +126,23 @@ const hostingBaseSchema = z.object({
   notes: z.string().trim().max(2000).optional(),
 });
 
-export const createHostingZodSchema = hostingBaseSchema;
-
 export const updateHostingZodSchema = hostingBaseSchema.partial();
+
+/* -------------------------------------------------------------------------- */
+/* Combined create: one form for a domain, a hosting, or both                 */
+/* -------------------------------------------------------------------------- */
+
+const ownFields = { project: true, customer: true } as const;
+
+export const createRecordsZodSchema = z
+  .object({
+    project: objectId.nullable().optional(),
+    customer: customerSchema.nullable().optional(),
+    domain: domainBaseSchema.omit(ownFields).optional(),
+    hosting: hostingBaseSchema.omit(ownFields).optional(),
+    note: z.string().trim().max(1000).optional(),
+  })
+  .refine((v) => v.domain || v.hosting, { message: "Add a domain, a hosting or both", path: ["domain"] });
 
 /* -------------------------------------------------------------------------- */
 /* Renewal, logs                                                              */
@@ -136,9 +164,10 @@ export const addLogZodSchema = z.object({
   note: z.string().trim().max(1000).optional(),
 });
 
-export type CreateDomainInput = z.infer<typeof createDomainZodSchema>;
+export type CreateRecordsInput = z.infer<typeof createRecordsZodSchema>;
+export type CreateDomainInput = z.infer<typeof domainBaseSchema>;
 export type UpdateDomainInput = z.infer<typeof updateDomainZodSchema>;
-export type CreateHostingInput = z.infer<typeof createHostingZodSchema>;
+export type CreateHostingInput = z.infer<typeof hostingBaseSchema>;
 export type UpdateHostingInput = z.infer<typeof updateHostingZodSchema>;
 export type RenewInput = z.infer<typeof renewZodSchema>;
 export type AddLogInput = z.infer<typeof addLogZodSchema>;

@@ -1,6 +1,7 @@
 import { Schema, model } from "mongoose";
 import { IHosting, IHostingCredential } from "./domain-hosting.interface";
 import {
+  AccountOwner,
   BillingCycle,
   DEFAULT_CURRENCY,
   HostingType,
@@ -8,6 +9,7 @@ import {
   RenewalStatus,
 } from "./domain-hosting.constant";
 import { encryptedSecretSchema } from "./encrypted-secret.schema";
+import { serviceCustomerSchema } from "./service-customer.schema";
 
 /** One login row on a hosting account (cPanel, SSH, FTP, DB, provider account...). */
 const hostingCredentialSchema = new Schema<IHostingCredential>(
@@ -27,7 +29,7 @@ const hostingSchema = new Schema<IHosting>(
     project: {
       type: Schema.Types.ObjectId,
       ref: "Project",
-      required: [true, "Project is required"],
+      default: null,
       index: true,
     },
     client: {
@@ -37,6 +39,10 @@ const hostingSchema = new Schema<IHosting>(
       index: true,
     },
     clientName: { type: String, trim: true, default: "" },
+    customer: { type: serviceCustomerSchema, default: null },
+    accountOwner: { type: String, enum: Object.values(AccountOwner), default: AccountOwner.COMPANY },
+    vat: { type: Number, min: 0, default: 0 },
+    termMonths: { type: Number, min: 1, max: 120, default: null },
 
     linkedDomains: [{ type: Schema.Types.ObjectId, ref: "Domain" }],
 
@@ -56,7 +62,7 @@ const hostingSchema = new Schema<IHosting>(
     purchaseDate: { type: Date, default: null },
     expiryDate: {
       type: Date,
-      required: [true, "Expiry date is required"],
+      default: null,
       index: true,
     },
     billingCycle: {

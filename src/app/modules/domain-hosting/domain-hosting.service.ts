@@ -8,6 +8,7 @@ import { hasPermission } from "../../utils/permissions";
 import { Client } from "../clients/client.model";
 import { Project } from "../project/project.model";
 import {
+  AccountOwner,
   BillingCycle,
   DEFAULT_CURRENCY,
   EXPIRING_SOON_DAYS,
@@ -21,6 +22,7 @@ import {
   AddLogInput,
   CreateDomainInput,
   CreateHostingInput,
+  CreateRecordsInput,
   RenewInput,
   UpdateDomainInput,
   UpdateHostingInput,
@@ -37,6 +39,7 @@ import {
   MASKED_PASSWORD,
 } from "../../utils/credentialCrypto";
 import { getDaysLeft } from "./domain-hosting.utils";
+import { mergeByExpiry } from "./domain-hosting.records";
 
 /** The logged-in user, taken from the access token. */
 export interface DomainHostingActor {
@@ -90,12 +93,13 @@ const str = (value: unknown): string => (typeof value === "string" ? value.trim(
  */
 export const deriveStatus = (
   current: RenewalStatus,
-  expiryDate: Date,
+  expiryDate: Date | null | undefined,
   now: Date = new Date(),
 ): RenewalStatus => {
   if (current === RenewalStatus.CANCELLED) return RenewalStatus.CANCELLED;
 
   const daysLeft = getDaysLeft(expiryDate, now);
+  if (daysLeft === null) return RenewalStatus.ACTIVE;
 
   if (daysLeft < 0) return RenewalStatus.EXPIRED;
   if (daysLeft <= EXPIRING_SOON_DAYS) return RenewalStatus.EXPIRING_SOON;
@@ -124,6 +128,23 @@ const resolveProject = async (projectId: string) => {
     : "";
 
   return { clientId: project.client ?? null, clientName };
+};
+
+type Customer = NonNullable<CreateRecordsInput["customer"]>;
+
+/** Who the record belongs to: a project of ours, or a domain / hosting only customer. */
+const resolveOwner = async (project?: string | null, customer?: Customer | null) => {
+  if (project) {
+    const { clientId, clientName } = await resolveProject(project);
+    return { project: toId(project), client: clientId, clientName, customer: null };
+  }
+  const filled = customer && (customer.name || customer.phone || customer.email);
+  return {
+    project: null,
+    client: null,
+    clientName: customer?.name ?? "",
+    customer: filled ? customer : null,
+  };
 };
 
 /** Makes sure every linked domain exists and is not deleted. */
@@ -371,37 +392,183 @@ const getTargetById = async (type: TargetType, id: string, actor: DomainHostingA
 /* Domain CRUD                                                                */
 /* -------------------------------------------------------------------------- */
 
-const createDomain = async (payload: CreateDomainInput, actor: DomainHostingActor) => {
-  const { clientId, clientName } = await resolveProject(payload.project);
+type Owner = Awaited<ReturnType<typeof resolveOwner>>;
 
-  const expiryDate = new Date(payload.expiryDate);
+const serviceDefaults = (payload: CreateDomainInput | CreateHostingInput) => ({
+  accountOwner: payload.accountOwner ?? AccountOwner.COMPANY,
+  vat: payload.vat ?? 0,
+  termMonths: payload.termMonths ?? null,
+  purchaseDate: toDate(payload.purchaseDate) ?? null,
+  expiryDate: toDate(payload.expiryDate) ?? null,
+  purchasePrice: payload.purchasePrice ?? 0,
+  renewalPrice: payload.renewalPrice ?? 0,
+  currency: payload.currency ?? DEFAULT_CURRENCY,
+  paidBy: payload.paidBy ?? PaidBy.COMPANY,
+  status: deriveStatus(payload.status ?? RenewalStatus.ACTIVE, toDate(payload.expiryDate)),
+  notes: payload.notes ?? "",
+});
 
-  const doc = await Domain.create({
-    project: toId(payload.project),
-    client: clientId,
-    clientName,
-    domainName: payload.domainName,
-    registrar: payload.registrar ?? "",
-    registrarUrl: payload.registrarUrl ?? "",
-    purchaseDate: toDate(payload.purchaseDate) ?? null,
-    expiryDate,
-    purchasePrice: payload.purchasePrice ?? 0,
-    renewalPrice: payload.renewalPrice ?? 0,
-    currency: payload.currency ?? DEFAULT_CURRENCY,
-    paidBy: payload.paidBy ?? PaidBy.COMPANY,
-    autoRenew: payload.autoRenew ?? false,
-    nameservers: payload.nameservers ?? [],
-    dnsNotes: payload.dnsNotes ?? "",
-    whoisPrivacy: payload.whoisPrivacy ?? false,
-    credentials: buildDomainCredentials(payload.credentials),
-    status: deriveStatus(payload.status ?? RenewalStatus.ACTIVE, expiryDate),
-    notes: payload.notes ?? "",
-    createdBy: toId(actor.userId),
-    updatedBy: toId(actor.userId),
+const domainDocument = (payload: CreateDomainInput, owner: Owner, actor: DomainHostingActor) => ({
+  ...owner,
+  ...serviceDefaults(payload),
+  domainName: payload.domainName ?? "",
+  registrar: payload.registrar ?? "",
+  registrarUrl: payload.registrarUrl ?? "",
+  autoRenew: payload.autoRenew ?? false,
+  nameservers: payload.nameservers ?? [],
+  dnsNotes: payload.dnsNotes ?? "",
+  whoisPrivacy: payload.whoisPrivacy ?? false,
+  credentials: buildDomainCredentials(payload.credentials),
+  createdBy: toId(actor.userId),
+  updatedBy: toId(actor.userId),
+});
+
+const hostingDocument = (payload: CreateHostingInput, owner: Owner, actor: DomainHostingActor) => ({
+  ...owner,
+  ...serviceDefaults(payload),
+  linkedDomains: (payload.linkedDomains ?? []).map(toId),
+  hostingType: payload.hostingType ?? HostingType.SHARED,
+  provider: payload.provider ?? "",
+  planName: payload.planName ?? "",
+  serverLocation: payload.serverLocation ?? "",
+  serverIp: payload.serverIp ?? "",
+  controlPanel: payload.controlPanel ?? "",
+  controlPanelUrl: payload.controlPanelUrl ?? "",
+  billingCycle: payload.billingCycle ?? BillingCycle.YEARLY,
+  credentials: buildHostingCredentials(payload.credentials ?? []),
+  createdBy: toId(actor.userId),
+  updatedBy: toId(actor.userId),
+});
+
+/** Creates a domain, a hosting or both from the single form, all or nothing. */
+const createRecords = async (payload: CreateRecordsInput, actor: DomainHostingActor) => {
+  const owner = await resolveOwner(payload.project, payload.customer);
+  await assertLinkedDomains(payload.hosting?.linkedDomains);
+
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      const created: { type: TargetType; id: Types.ObjectId }[] = [];
+      let domainId: Types.ObjectId | null = null;
+
+      if (payload.domain) {
+        const [domain] = await Domain.create([domainDocument(payload.domain, owner, actor)], { session });
+        domainId = domain._id as Types.ObjectId;
+        created.push({ type: TargetType.DOMAIN, id: domainId });
+      }
+
+      if (payload.hosting) {
+        const document = hostingDocument(payload.hosting, owner, actor);
+        if (domainId) document.linkedDomains.push(domainId);
+        const [hosting] = await Hosting.create([document], { session });
+        created.push({ type: TargetType.HOSTING, id: hosting._id as Types.ObjectId });
+      }
+
+      if (payload.note) {
+        await RenewalLog.create(
+          created.map(({ type, id }) => ({
+            targetType: type,
+            targetId: id,
+            action: RenewalAction.NOTE,
+            note: payload.note,
+            createdBy: toId(actor.userId),
+          })),
+          { session, ordered: true },
+        );
+      }
+    });
+  } finally {
+    await session.endSession();
+  }
+};
+
+/* -------------------------------------------------------------------------- */
+/* Combined list                                                              */
+/* -------------------------------------------------------------------------- */
+
+/** Status is filtered by expiry date, so it is right even if the daily job has not run. */
+const recordsFilter = (type: TargetType, query: Record<string, unknown>) => {
+  const { status, ...rest } = query;
+  const filter = buildListFilter(type, rest);
+  const today = startOfDay(new Date());
+  const soon = endOfDay(addDays(today, EXPIRING_SOON_DAYS));
+  const and: Record<string, unknown>[] = [];
+
+  if (status === RenewalStatus.CANCELLED) {
+    filter.status = RenewalStatus.CANCELLED;
+  } else {
+    filter.status = { $ne: RenewalStatus.CANCELLED };
+    if (status === RenewalStatus.EXPIRED) and.push({ expiryDate: { $lt: today } });
+    if (status === RenewalStatus.EXPIRING_SOON) and.push({ expiryDate: { $gte: today, $lte: soon } });
+    if (status === RenewalStatus.ACTIVE) and.push({ expiryDate: { $not: { $lte: soon } } });
+  }
+
+  const owner = str(query.accountOwner);
+  if (owner === AccountOwner.CLIENT) filter.accountOwner = AccountOwner.CLIENT;
+  // Records saved before this field existed count as our own account.
+  if (owner === AccountOwner.COMPANY) filter.accountOwner = { $ne: AccountOwner.CLIENT };
+
+  if (and.length) filter.$and = and;
+  return filter;
+};
+
+const listRecords = async (query: Record<string, unknown>, actor: DomainHostingActor) => {
+  const page = Math.max(1, Number(query.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(query.limit) || 15));
+  const wanted = str(query.type);
+
+  const load = async (type: TargetType) => {
+    if (wanted && wanted !== type) return { rows: [] as any[], total: 0 };
+    const Target = getModel(type);
+    const filter = recordsFilter(type, query);
+    // Mongo sorts a missing date first, so dated and undated records are read separately.
+    const fetch = (hasDate: boolean, count: number) => {
+      const dated = { expiryDate: hasDate ? { $ne: null } : null };
+      let find = Target.find({ ...filter, $and: [...(filter.$and ?? []), dated] })
+        .sort({ expiryDate: 1, _id: 1 })
+        .limit(count)
+        .populate("project", "name");
+      if (type === TargetType.HOSTING) find = find.populate("linkedDomains", "domainName status expiryDate");
+      return find.lean();
+    };
+
+    const wantedCount = page * limit;
+    const [docs, total] = await Promise.all([fetch(true, wantedCount), Target.countDocuments(filter)]);
+    if (docs.length < wantedCount) docs.push(...(await fetch(false, wantedCount - docs.length)));
+    return { rows: docs.map((doc: any) => ({ ...doc, targetType: type })), total };
+  };
+
+  const [domains, hosting] = await Promise.all([load(TargetType.DOMAIN), load(TargetType.HOSTING)]);
+  const rows = mergeByExpiry<any>(domains.rows, hosting.rows, page, limit);
+
+  const notes = await RenewalLog.find({
+    targetId: { $in: rows.map((row) => row._id) },
+    note: { $ne: "" },
+  })
+    .sort({ createdAt: -1 })
+    .populate("createdBy", "firstName lastName fullName email")
+    .lean();
+
+  const result = rows.map(({ targetType, project, ...doc }) => {
+    const own = notes.filter((note) => String(note.targetId) === String(doc._id));
+    return {
+      ...toPublicTarget(targetType, doc, actor),
+      targetType,
+      project: project?._id ?? null,
+      projectName: project?.name ?? "",
+      status: deriveStatus(doc.status, doc.expiryDate),
+      noteCount: own.length,
+      latestNote: own[0] ? { note: own[0].note, createdBy: own[0].createdBy, createdAt: own[0].createdAt } : null,
+    };
   });
 
-  return toPublicDomain(doc.toObject(), actor);
+  const total = domains.total + hosting.total;
+  return { result, meta: { page, limit, total, totalPage: Math.ceil(total / limit) } };
 };
+
+/* -------------------------------------------------------------------------- */
+/* Updates                                                                    */
+/* -------------------------------------------------------------------------- */
 
 const updateDomain = async (id: string, payload: UpdateDomainInput, actor: DomainHostingActor) => {
   assertObjectId(id);
@@ -411,25 +578,22 @@ const updateDomain = async (id: string, payload: UpdateDomainInput, actor: Domai
     throw new AppError(httpStatus.NOT_FOUND, "Domain not found");
   }
 
-  const { credentials, project, purchaseDate, expiryDate, ...fields } = payload;
+  const { credentials, project, customer, purchaseDate, expiryDate, ...fields } = payload;
 
   const $set: Record<string, unknown> = {
     ...withoutUndefined(fields as Record<string, unknown>),
     updatedBy: toId(actor.userId),
   };
 
-  if (project) {
-    const { clientId, clientName } = await resolveProject(project);
-    $set.project = project;
-    $set.client = clientId;
-    $set.clientName = clientName;
+  if (project !== undefined || customer !== undefined) {
+    Object.assign($set, await resolveOwner(project, customer));
   }
 
   if (purchaseDate !== undefined) {
     $set.purchaseDate = toDate(purchaseDate);
   }
 
-  const nextExpiry = expiryDate !== undefined ? new Date(expiryDate) : existing.expiryDate;
+  const nextExpiry = expiryDate !== undefined ? (toDate(expiryDate) ?? null) : existing.expiryDate;
   if (expiryDate !== undefined) {
     $set.expiryDate = nextExpiry;
   }
@@ -449,41 +613,6 @@ const updateDomain = async (id: string, payload: UpdateDomainInput, actor: Domai
 /* Hosting CRUD                                                               */
 /* -------------------------------------------------------------------------- */
 
-const createHosting = async (payload: CreateHostingInput, actor: DomainHostingActor) => {
-  const { clientId, clientName } = await resolveProject(payload.project);
-  await assertLinkedDomains(payload.linkedDomains);
-
-  const expiryDate = new Date(payload.expiryDate);
-
-  const doc = await Hosting.create({
-    project: toId(payload.project),
-    client: clientId,
-    clientName,
-    linkedDomains: (payload.linkedDomains ?? []).map(toId),
-    hostingType: payload.hostingType ?? HostingType.SHARED,
-    provider: payload.provider ?? "",
-    planName: payload.planName ?? "",
-    serverLocation: payload.serverLocation ?? "",
-    serverIp: payload.serverIp ?? "",
-    controlPanel: payload.controlPanel ?? "",
-    controlPanelUrl: payload.controlPanelUrl ?? "",
-    purchaseDate: toDate(payload.purchaseDate) ?? null,
-    expiryDate,
-    billingCycle: payload.billingCycle ?? BillingCycle.YEARLY,
-    purchasePrice: payload.purchasePrice ?? 0,
-    renewalPrice: payload.renewalPrice ?? 0,
-    currency: payload.currency ?? DEFAULT_CURRENCY,
-    paidBy: payload.paidBy ?? PaidBy.COMPANY,
-    credentials: buildHostingCredentials(payload.credentials ?? []),
-    status: deriveStatus(payload.status ?? RenewalStatus.ACTIVE, expiryDate),
-    notes: payload.notes ?? "",
-    createdBy: toId(actor.userId),
-    updatedBy: toId(actor.userId),
-  });
-
-  return toPublicHosting(doc.toObject(), actor);
-};
-
 const updateHosting = async (id: string, payload: UpdateHostingInput, actor: DomainHostingActor) => {
   assertObjectId(id);
 
@@ -492,18 +621,15 @@ const updateHosting = async (id: string, payload: UpdateHostingInput, actor: Dom
     throw new AppError(httpStatus.NOT_FOUND, "Hosting record not found");
   }
 
-  const { credentials, project, purchaseDate, expiryDate, linkedDomains, ...fields } = payload;
+  const { credentials, project, customer, purchaseDate, expiryDate, linkedDomains, ...fields } = payload;
 
   const $set: Record<string, unknown> = {
     ...withoutUndefined(fields as Record<string, unknown>),
     updatedBy: toId(actor.userId),
   };
 
-  if (project) {
-    const { clientId, clientName } = await resolveProject(project);
-    $set.project = project;
-    $set.client = clientId;
-    $set.clientName = clientName;
+  if (project !== undefined || customer !== undefined) {
+    Object.assign($set, await resolveOwner(project, customer));
   }
 
   if (linkedDomains !== undefined) {
@@ -515,7 +641,7 @@ const updateHosting = async (id: string, payload: UpdateHostingInput, actor: Dom
     $set.purchaseDate = toDate(purchaseDate);
   }
 
-  const nextExpiry = expiryDate !== undefined ? new Date(expiryDate) : existing.expiryDate;
+  const nextExpiry = expiryDate !== undefined ? (toDate(expiryDate) ?? null) : existing.expiryDate;
   if (expiryDate !== undefined) {
     $set.expiryDate = nextExpiry;
   }
@@ -578,7 +704,7 @@ const renewTarget = async (
   }
 
   const newExpiry = new Date(payload.newExpiryDate);
-  if (newExpiry <= new Date(existing.expiryDate)) {
+  if (existing.expiryDate && newExpiry <= new Date(existing.expiryDate)) {
     throw new AppError(
       httpStatus.BAD_REQUEST,
       "New expiry date must be after the current expiry date",
@@ -664,7 +790,7 @@ const getLogs = async (type: TargetType, id: string) => {
   return RenewalLog.find({ targetType: type, targetId: id })
     .sort({ createdAt: -1 })
     .limit(200)
-    .populate("createdBy", "fullName email")
+    .populate("createdBy", "firstName lastName fullName email")
     .lean();
 };
 
@@ -754,7 +880,8 @@ const getDashboardSummary = async () => {
       Target.countDocuments({ ...liveFilter, expiryDate: { $gte: today, $lte: windowEnd(7) } }),
       Target.countDocuments({ ...liveFilter, expiryDate: { $gte: today, $lte: windowEnd(15) } }),
       Target.countDocuments({ ...liveFilter, expiryDate: { $gte: today, $lte: windowEnd(30) } }),
-      Target.countDocuments({ ...liveFilter, expiryDate: { $gte: today } }),
+      // Records without a renew date are active too.
+      Target.countDocuments({ ...liveFilter, expiryDate: { $not: { $lt: today } } }),
       Target.aggregate([
         {
           $match: {
@@ -841,9 +968,9 @@ const markNotificationRead = async (id: string, actor: DomainHostingActor) => {
 export const DomainHostingService = {
   listTargets,
   getTargetById,
-  createDomain,
+  createRecords,
+  listRecords,
   updateDomain,
-  createHosting,
   updateHosting,
   softDeleteTarget,
   renewTarget,

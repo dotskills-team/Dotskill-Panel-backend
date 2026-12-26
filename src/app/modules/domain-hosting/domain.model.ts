@@ -1,18 +1,20 @@
 import { Schema, model } from "mongoose";
 import { IDomain } from "./domain-hosting.interface";
 import {
+  AccountOwner,
   DEFAULT_CURRENCY,
   PaidBy,
   RenewalStatus,
 } from "./domain-hosting.constant";
 import { encryptedSecretSchema } from "./encrypted-secret.schema";
+import { serviceCustomerSchema } from "./service-customer.schema";
 
 const domainSchema = new Schema<IDomain>(
   {
     project: {
       type: Schema.Types.ObjectId,
       ref: "Project",
-      required: [true, "Project is required"],
+      default: null,
       index: true,
     },
     client: {
@@ -22,13 +24,16 @@ const domainSchema = new Schema<IDomain>(
       index: true,
     },
     clientName: { type: String, trim: true, default: "" },
+    customer: { type: serviceCustomerSchema, default: null },
+    accountOwner: { type: String, enum: Object.values(AccountOwner), default: AccountOwner.COMPANY },
+    vat: { type: Number, min: 0, default: 0 },
+    termMonths: { type: Number, min: 1, max: 120, default: null },
 
     domainName: {
       type: String,
-      required: [true, "Domain name is required"],
+      default: "",
       trim: true,
       lowercase: true,
-      unique: true,
     },
     registrar: { type: String, trim: true, default: "" },
     registrarUrl: { type: String, trim: true, default: "" },
@@ -36,7 +41,7 @@ const domainSchema = new Schema<IDomain>(
     purchaseDate: { type: Date, default: null },
     expiryDate: {
       type: Date,
-      required: [true, "Expiry date is required"],
+      default: null,
       index: true,
     },
 
@@ -77,6 +82,12 @@ const domainSchema = new Schema<IDomain>(
     updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true, versionKey: false },
+);
+
+// A domain name can only be saved once; records without a name are not compared.
+domainSchema.index(
+  { domainName: 1 },
+  { name: "domainName_unique_if_set", unique: true, partialFilterExpression: { domainName: { $gt: "" } } },
 );
 
 // Compound index for the overview / reminder queries (status + nearest expiry)

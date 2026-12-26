@@ -8,8 +8,7 @@ import {
 } from "./domain-hosting.constant";
 import {
   addLogZodSchema,
-  createDomainZodSchema,
-  createHostingZodSchema,
+  createRecordsZodSchema,
   renewZodSchema,
   updateDomainZodSchema,
   updateHostingZodSchema,
@@ -33,14 +32,10 @@ const revealPermission = requirePermission("domain-hosting:reveal");
 const registerTargetRoutes = (
   base: string,
   type: TargetType,
-  createSchema: typeof createDomainZodSchema | typeof createHostingZodSchema,
   updateSchema: typeof updateDomainZodSchema | typeof updateHostingZodSchema,
-  createHandler: typeof DomainHostingController.createDomain,
   updateHandler: typeof DomainHostingController.updateDomain,
 ) => {
   router.get(base, canRead, readPermission, setTargetType(type), DomainHostingController.listTargets);
-
-  router.post(base, checkAuth(), requirePermission("domain-hosting:create"), validateRequest(createSchema), createHandler);
 
   router.get(`${base}/:id`, canRead, readPermission, setTargetType(type), DomainHostingController.getTarget);
 
@@ -87,23 +82,12 @@ router.patch("/notifications/:id/read", canRead, readPermission, DomainHostingCo
 // Manual trigger of the daily job, for external schedulers (e.g. Vercel cron)
 router.post("/run-reminders", checkAuth(), requirePermission("domain-hosting:reminders:run"), DomainHostingController.runReminders);
 
-// Domains and hosting
-registerTargetRoutes(
-  "/domains",
-  TargetType.DOMAIN,
-  createDomainZodSchema,
-  updateDomainZodSchema,
-  DomainHostingController.createDomain,
-  DomainHostingController.updateDomain,
-);
+// Single form and combined list
+router.get("/records", canRead, readPermission, DomainHostingController.listRecords);
+router.post("/records", checkAuth(), requirePermission("domain-hosting:create"), validateRequest(createRecordsZodSchema), DomainHostingController.createRecords);
 
-registerTargetRoutes(
-  "/hosting",
-  TargetType.HOSTING,
-  createHostingZodSchema,
-  updateHostingZodSchema,
-  DomainHostingController.createHosting,
-  DomainHostingController.updateHosting,
-);
+// Domains and hosting
+registerTargetRoutes("/domains", TargetType.DOMAIN, updateDomainZodSchema, DomainHostingController.updateDomain);
+registerTargetRoutes("/hosting", TargetType.HOSTING, updateHostingZodSchema, DomainHostingController.updateHosting);
 
 export const DomainHostingRoutes = router;

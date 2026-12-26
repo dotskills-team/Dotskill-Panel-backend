@@ -22,7 +22,7 @@ export interface ReminderJobResult {
 
 /** Display name for a reminder: the domain name, or provider and plan for hosting. */
 const subjectNameOf = (type: TargetType, doc: any): string => {
-  if (type === TargetType.DOMAIN) return doc.domainName;
+  if (type === TargetType.DOMAIN) return doc.domainName || "Domain";
 
   const provider = doc.provider || "Hosting";
   return doc.planName ? `${provider} – ${doc.planName}` : provider;
@@ -99,7 +99,7 @@ export const runDomainHostingDailyJob = async (now: Date = new Date()): Promise<
 
       const daysBefore = getDaysLeft(doc.expiryDate, now);
 
-      if (REMINDER_DAYS.includes(daysBefore)) {
+      if (daysBefore !== null && REMINDER_DAYS.includes(daysBefore)) {
         const subjectName = subjectNameOf(type, doc);
         const clientName = doc.clientName ?? "";
         const { title, message } = buildReminderText(subjectName, clientName, daysBefore);
