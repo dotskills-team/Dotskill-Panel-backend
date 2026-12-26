@@ -30,6 +30,17 @@ export const createAttendanceZodSchema = z.object({
   editReason: z.string().trim().min(3, "A reason is required").max(500),
 });
 
+// The document itself is checked node by node in parseReport.
+export const reportZodSchema = z.object({
+  content: z.record(z.unknown()),
+});
+
+export const exportReportsQuerySchema = z.object({
+  from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD").optional(),
+  to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD").optional(),
+  userId: objectId.optional(),
+});
+
 /* ------------------------------ query schemas ----------------------------- */
 
 export const monthQuerySchema = z.object({

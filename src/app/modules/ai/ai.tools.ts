@@ -18,6 +18,7 @@ import { FinanceActor } from "../../utils/financeScope";
 import { hasPermission } from "../../utils/permissions";
 import { TeamSalaryServices } from "../team-salary/team-salary.service";
 import { AttendanceService } from "../attendance/attendance.service";
+import { textToReport } from "../attendance/attendance.report";
 import { LeaveService } from "../leave/leave.service";
 import { LeaveBalanceService } from "../leave/leave.balance.service";
 import { ExpenseService } from "../expense/expense.service";
@@ -321,6 +322,7 @@ const compactAttendanceDay = (record: unknown): Json => {
     breakMinutes: a.breakMinutes,
     isMissingCheckOut: a.isMissingCheckOut,
     isEdited: a.isEdited,
+    dailyTask: (a.workReport as { text?: string } | null | undefined)?.text?.slice(0, 500) ?? null,
   };
 };
 
@@ -889,6 +891,8 @@ const updateAttendanceArgs = z
   })
   .strict();
 
+const dailyReportArgs = z.object({ tasks: z.string().trim().min(3).max(5000) }).strict();
+
 const noArgs = { type: "object", properties: {} } as const;
 
 // ---------- write tools: leave ----------
@@ -969,8 +973,27 @@ AI_WRITE_TOOLS.push(
     }),
   },
   {
+    name: "submit_daily_report",
+    description:
+      "Save the logged-in user's daily task report for today (required before check_out; replaces any " +
+      "earlier one). Use only the work the user told you, one task per line, numbered '1.' or bulleted '-'.",
+    parameters: {
+      type: "object",
+      properties: { tasks: { type: "string", description: "The tasks done today, one per line" } },
+      required: ["tasks"],
+    },
+    permission: "attendance:my:manage",
+    run: async (raw, actor) => {
+      const { tasks } = dailyReportArgs.parse(raw ?? {});
+      const res = await AttendanceService.submitReport(attendanceActor(actor), textToReport(tasks));
+      return { submitted: true, attendance: compactAttendanceResult(res) };
+    },
+  },
+  {
     name: "check_out",
-    description: "Check the logged-in user out for today at the current time. Only when the user asks to.",
+    description:
+      "Check the logged-in user out for today at the current time. Only when the user asks to. " +
+      "The daily task report must be submitted first; if it is missing, ask the user what they worked on.",
     parameters: noArgs,
     run: async (_raw, actor) => ({
       done: true,

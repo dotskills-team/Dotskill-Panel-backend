@@ -1,9 +1,19 @@
 import { Types } from "mongoose";
 import { AttendanceState } from "./attendance.constant";
+import type { ReportNode } from "./attendance.report";
 
 export interface IAttendanceBreak {
   start: Date;
   end: Date | null;
+}
+
+export interface IWorkReport {
+  /** Editor document (Tiptap JSON), already checked by parseReport. */
+  content: ReportNode;
+  /** Plain-text form of the same content, for exports and the AI assistant. */
+  text: string;
+  submittedAt: Date;
+  updatedAt: Date;
 }
 
 export interface IAttendance {
@@ -20,6 +30,7 @@ export interface IAttendance {
   editedBy: Types.ObjectId | null;
   editReason: string | null;
   editedAt: Date | null;
+  workReport?: IWorkReport | null;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -45,6 +56,7 @@ export interface IAttendanceView {
   editedBy: unknown;
   editReason: string | null;
   editedAt: Date | null;
+  workReport: IWorkReport | null;
 }
 
 export interface ManualBreakInput {

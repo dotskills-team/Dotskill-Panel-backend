@@ -6,8 +6,10 @@ import { validateQuery } from "../../middlewares/validateQuery";
 import { AttendanceController } from "./attendance.controller";
 import {
   createAttendanceZodSchema,
+  exportReportsQuerySchema,
   listAttendanceQuerySchema,
   monthQuerySchema,
+  reportZodSchema,
   summaryQuerySchema,
   updateAttendanceZodSchema,
 } from "./attendance.validation";
@@ -25,10 +27,14 @@ router.post("/check-out", ...mine, AttendanceController.checkOut);
 router.post("/break/start", ...mine, AttendanceController.startBreak);
 router.post("/break/end", ...mine, AttendanceController.endBreak);
 
+router.put("/me/today/report", ...mine, validateRequest(reportZodSchema), AttendanceController.submitReport);
+
 router.get("/me/today", ...mine, AttendanceController.getToday);
 router.get("/me", ...mine, validateQuery(monthQuerySchema), AttendanceController.getMyMonth);
 
 /* --------------------------- admin / manager only -------------------------- */
+
+router.get("/reports/export", everyone, requirePermission("attendance:view"), validateQuery(exportReportsQuerySchema), AttendanceController.exportReports);
 
 router.get("/summary", everyone, requirePermission("attendance:view"), validateQuery(summaryQuerySchema), AttendanceController.getSummary);
 

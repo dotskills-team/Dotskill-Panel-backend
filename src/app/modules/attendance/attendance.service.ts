@@ -3,7 +3,7 @@ import { StatusCodes } from "http-status-codes";
 import AppError from "../../errorHelpers/appError";
 import { User } from "../user/user.model";
 import { UserStatus } from "../user/user.interface";
-import { AttendanceState, FUTURE_TOLERANCE_MS, MAX_SHIFT_MS } from "./attendance.constant";
+import { ATTENDANCE_TIMEZONE, AttendanceState, FUTURE_TOLERANCE_MS, MAX_SHIFT_MS } from "./attendance.constant";
 import {
   AttendanceActor,
   IAttendance,
@@ -21,6 +21,7 @@ import {
   toDhakaDate,
   workedMinutes,
 } from "./attendance.utils";
+import { parseReport, ReportError, toCsv } from "./attendance.report";
 
 /* -------------------------------------------------------------------------- */
 /* Helpers                                                                    */
@@ -56,6 +57,7 @@ const present = (record: AttendanceLean, now: Date): IAttendanceView => ({
   editedBy: record.editedBy ?? null,
   editReason: record.editReason ?? null,
   editedAt: record.editedAt ?? null,
+  workReport: record.workReport ?? null,
 });
 
 /**
@@ -129,6 +131,10 @@ const checkOut = async (actor: AttendanceActor) => {
   if (!record) throw new AppError(StatusCodes.BAD_REQUEST, "You have not checked in today");
   if (record.checkOut) throw new AppError(StatusCodes.CONFLICT, "You have already checked out today");
 
+  if (!record.workReport) {
+    throw new AppError(StatusCodes.BAD_REQUEST, "Submit your daily task before checking out");
+  }
+
   // An open break is closed at the same moment as the check-out.
   const breaks: IAttendanceBreak[] = record.breaks.map((b) => ({ start: b.start, end: b.end ?? now }));
   const total = workedMinutes({ date, checkIn: record.checkIn, checkOut: now, breaks }, now);
@@ -139,6 +145,33 @@ const checkOut = async (actor: AttendanceActor) => {
     { new: true },
   );
   if (!updated) throw new AppError(StatusCodes.CONFLICT, "You have already checked out today");
+  return loadView(updated._id, now);
+};
+
+/** Creates or replaces today's daily task report. Locked once checked out. */
+const submitReport = async (actor: AttendanceActor, input: unknown) => {
+  const now = new Date();
+  const date = toDhakaDate(now);
+
+  let report: ReturnType<typeof parseReport>;
+  try {
+    report = parseReport(input);
+  } catch (error) {
+    if (error instanceof ReportError) throw new AppError(StatusCodes.BAD_REQUEST, error.message);
+    throw error;
+  }
+
+  const record = await Attendance.findOne({ user: actor.userId, date }).lean();
+  if (!record) throw new AppError(StatusCodes.BAD_REQUEST, "You have not checked in today");
+
+  const updated = await Attendance.findOneAndUpdate(
+    { _id: record._id, checkOut: null },
+    { $set: { workReport: { ...report, submittedAt: record.workReport?.submittedAt ?? now, updatedAt: now } } },
+    { new: true },
+  );
+  if (!updated) {
+    throw new AppError(StatusCodes.CONFLICT, "You have already checked out today, so the daily task is locked");
+  }
   return loadView(updated._id, now);
 };
 
@@ -223,11 +256,7 @@ interface ListQuery {
   userId?: string;
 }
 
-const list = async (query: ListQuery) => {
-  const now = new Date();
-  const page = query.page ?? 1;
-  const limit = query.limit ?? 20;
-
+const recordFilter = (query: ListQuery) => {
   const filter: QueryFilter<IAttendance> = {};
   if (query.userId) filter.user = new Types.ObjectId(query.userId);
   if (query.from || query.to) {
@@ -236,6 +265,15 @@ const list = async (query: ListQuery) => {
       ...(query.to ? { $lte: query.to } : {}),
     };
   }
+  return filter;
+};
+
+const list = async (query: ListQuery) => {
+  const now = new Date();
+  const page = query.page ?? 1;
+  const limit = query.limit ?? 20;
+
+  const filter = recordFilter(query);
 
   const [records, total] = await Promise.all([
     Attendance.find(filter)
@@ -251,6 +289,47 @@ const list = async (query: ListQuery) => {
     result: await presentMany(records, now),
     meta: { page, limit, total, totalPage: Math.ceil(total / limit) },
   };
+};
+
+const EXPORT_LIMIT = 5000;
+
+const dhakaTime = (value: Date | null) =>
+  value
+    ? value.toLocaleTimeString("en-US", { timeZone: ATTENDANCE_TIMEZONE, hour: "2-digit", minute: "2-digit" })
+    : "";
+
+/** Daily task reports as CSV text, filtered by date range and staff member. */
+const exportReports = async (query: ListQuery) => {
+  const now = new Date();
+  const filter = recordFilter(query);
+
+  if ((await Attendance.countDocuments(filter)) > EXPORT_LIMIT) {
+    throw new AppError(StatusCodes.BAD_REQUEST, "Too many records. Choose a shorter date range");
+  }
+
+  const records = (await Attendance.find(filter)
+    .populate(userPopulate)
+    .sort("-date checkIn")
+    .lean()) as unknown as AttendanceLean[];
+
+  const rows = records.map((record) => {
+    const view = present(record, now);
+    const user = (record.user ?? {}) as { firstName?: string; lastName?: string; fullName?: string; role?: string };
+    const name = user.fullName || [user.firstName, user.lastName].filter(Boolean).join(" ");
+    return [
+      view.date,
+      name,
+      user.role,
+      dhakaTime(view.checkIn),
+      dhakaTime(view.checkOut),
+      (view.totalWorkMinutes / 60).toFixed(2),
+      view.workReport?.text ?? "No report",
+    ];
+  });
+
+  const header = ["Date", "Staff", "Role", "Check-in", "Check-out", "Total hours", "Tasks"];
+  const range = [query.from, query.to].filter(Boolean).join("_to_") || "all";
+  return { filename: `daily-tasks-${range}.csv`, csv: toCsv([header, ...rows]) };
 };
 
 const getSummary = async (month = currentMonth()) => {
@@ -431,6 +510,8 @@ export const AttendanceService = {
   checkOut,
   startBreak,
   endBreak,
+  submitReport,
+  exportReports,
   getToday,
   getMyMonth,
   list,

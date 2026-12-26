@@ -9,6 +9,16 @@ const breakSchema = new Schema(
   { _id: false },
 );
 
+const workReportSchema = new Schema(
+  {
+    content: { type: Schema.Types.Mixed, required: true },
+    text: { type: String, required: true },
+    submittedAt: { type: Date, required: true },
+    updatedAt: { type: Date, required: true },
+  },
+  { _id: false },
+);
+
 const attendanceSchema = new Schema<IAttendance>(
   {
     user: { type: Schema.Types.ObjectId, ref: "User", required: true },
@@ -21,6 +31,7 @@ const attendanceSchema = new Schema<IAttendance>(
     editedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     editReason: { type: String, trim: true, default: null },
     editedAt: { type: Date, default: null },
+    workReport: { type: workReportSchema, default: null },
   },
   { timestamps: true, versionKey: false },
 );

@@ -59,6 +59,26 @@ const endBreak = catchAsync(async (req, res) => {
   });
 });
 
+const submitReport = catchAsync(async (req, res) => {
+  const result = await AttendanceService.submitReport(actorOf(req), req.body.content);
+  sendResponse(res, {
+    statusCode: StatusCodes.OK,
+    success: true,
+    message: "Daily task submitted",
+    data: result,
+  });
+});
+
+const exportReports = catchAsync(async (req, res) => {
+  const result = await AttendanceService.exportReports(req.query as never);
+  sendResponse(res, {
+    statusCode: StatusCodes.OK,
+    success: true,
+    message: "Daily tasks exported",
+    data: result,
+  });
+});
+
 const getToday = catchAsync(async (req, res) => {
   const result = await AttendanceService.getToday(actorOf(req));
   sendResponse(res, {
@@ -127,6 +147,8 @@ export const AttendanceController = {
   checkOut,
   startBreak,
   endBreak,
+  submitReport,
+  exportReports,
   getToday,
   getMyMonth,
   list,
