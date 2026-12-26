@@ -39,7 +39,7 @@ import {
   MASKED_PASSWORD,
 } from "../../utils/credentialCrypto";
 import { getDaysLeft } from "./domain-hosting.utils";
-import { mergeByExpiry } from "./domain-hosting.records";
+import { groupRows } from "./domain-hosting.records";
 
 /** The logged-in user, taken from the access token. */
 export interface DomainHostingActor {
@@ -518,38 +518,36 @@ const listRecords = async (query: Record<string, unknown>, actor: DomainHostingA
   const wanted = str(query.type);
 
   const load = async (type: TargetType) => {
-    if (wanted && wanted !== type) return { rows: [] as any[], total: 0 };
+    if (wanted && wanted !== type) return { items: [] as any[], matched: [] as string[] };
     const Target = getModel(type);
-    const filter = recordsFilter(type, query);
-    // Mongo sorts a missing date first, so dated and undated records are read separately.
-    const fetch = (hasDate: boolean, count: number) => {
-      const dated = { expiryDate: hasDate ? { $ne: null } : null };
-      let find = Target.find({ ...filter, $and: [...(filter.$and ?? []), dated] })
-        .sort({ expiryDate: 1, _id: 1 })
-        .limit(count)
-        .populate("project", "name");
-      if (type === TargetType.HOSTING) find = find.populate("linkedDomains", "domainName status expiryDate");
-      return find.lean();
+    let find = Target.find({ isDeleted: false }).populate("project", "name");
+    if (type === TargetType.HOSTING) find = find.populate("linkedDomains", "domainName status expiryDate");
+    // Everything is read, because a row also shows the records next to the one that matched.
+    // The list is small; page it in the database if that stops being true.
+    const [docs, matches] = await Promise.all([find.lean(), Target.find(recordsFilter(type, query)).select("_id").lean()]);
+    return {
+      items: docs.map((doc: any) => ({ ...doc, targetType: type })),
+      matched: matches.map((doc: any) => String(doc._id)),
     };
-
-    const wantedCount = page * limit;
-    const [docs, total] = await Promise.all([fetch(true, wantedCount), Target.countDocuments(filter)]);
-    if (docs.length < wantedCount) docs.push(...(await fetch(false, wantedCount - docs.length)));
-    return { rows: docs.map((doc: any) => ({ ...doc, targetType: type })), total };
   };
 
   const [domains, hosting] = await Promise.all([load(TargetType.DOMAIN), load(TargetType.HOSTING)]);
-  const rows = mergeByExpiry<any>(domains.rows, hosting.rows, page, limit);
+  const { rows, total } = groupRows<any>(
+    [...domains.items, ...hosting.items],
+    new Set([...domains.matched, ...hosting.matched]),
+    page,
+    limit
+  );
 
   const notes = await RenewalLog.find({
-    targetId: { $in: rows.map((row) => row._id) },
+    targetId: { $in: rows.flatMap((row) => row.items.map((item) => item._id)) },
     note: { $ne: "" },
   })
     .sort({ createdAt: -1 })
     .populate("createdBy", "firstName lastName fullName email")
     .lean();
 
-  const result = rows.map(({ targetType, project, ...doc }) => {
+  const toRecord = ({ targetType, project, ...doc }: any) => {
     const own = notes.filter((note) => String(note.targetId) === String(doc._id));
     return {
       ...toPublicTarget(targetType, doc, actor),
@@ -560,9 +558,9 @@ const listRecords = async (query: Record<string, unknown>, actor: DomainHostingA
       noteCount: own.length,
       latestNote: own[0] ? { note: own[0].note, createdBy: own[0].createdBy, createdAt: own[0].createdAt } : null,
     };
-  });
+  };
 
-  const total = domains.total + hosting.total;
+  const result = rows.map((row) => ({ key: row.key, items: row.items.map(toRecord) }));
   return { result, meta: { page, limit, total, totalPage: Math.ceil(total / limit) } };
 };
 
