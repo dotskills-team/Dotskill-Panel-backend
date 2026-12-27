@@ -10,6 +10,7 @@ import {
   addLogZodSchema,
   createRecordsZodSchema,
   renewZodSchema,
+  setContactedZodSchema,
   updateDomainZodSchema,
   updateHostingZodSchema,
 } from "./domain-hosting.validation";
@@ -85,6 +86,8 @@ router.post("/run-reminders", checkAuth(), requirePermission("domain-hosting:rem
 // Single form and combined list
 router.get("/records", canRead, readPermission, DomainHostingController.listRecords);
 router.post("/records", checkAuth(), requirePermission("domain-hosting:create"), validateRequest(createRecordsZodSchema), DomainHostingController.createRecords);
+
+router.patch("/records/contacted", checkAuth(), requirePermission("domain-hosting:create"), validateRequest(setContactedZodSchema), DomainHostingController.setContacted);
 
 // Domains and hosting
 registerTargetRoutes("/domains", TargetType.DOMAIN, updateDomainZodSchema, DomainHostingController.updateDomain);

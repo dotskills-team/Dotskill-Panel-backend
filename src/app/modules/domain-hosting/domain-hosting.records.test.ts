@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { groupRows, type ListItem } from "./domain-hosting.records";
+import { groupRows, isRowContacted, type ListItem } from "./domain-hosting.records";
 
 const item = (_id: string, targetType: ListItem["targetType"], extra: Partial<ListItem> = {}): ListItem => ({
   _id,
@@ -39,4 +39,16 @@ test("a match brings its partner along, but not a cancelled one", () => {
   ];
 
   assert.deepEqual(ids(groupRows(items, new Set(["d1"]), 1, 10)), [["d1", "h1"]]);
+});
+
+test("a row is contacted only when every running service was contacted about its current expiry", () => {
+  const done = { contactedAt: "2027-05-20", contactedExpiry: "2027-06-01" };
+  const domain = item("d1", "domain", done);
+  const renewed = item("h1", "hosting", { ...done, expiryDate: "2028-06-01" });
+  const cancelled = item("h2", "hosting", { status: "cancelled" });
+
+  assert.equal(isRowContacted([domain, cancelled]), true);
+  assert.equal(isRowContacted([domain, renewed]), false);
+  assert.equal(isRowContacted([cancelled]), false);
+  assert.equal(groupRows([domain, renewed], new Set(["d1", "h1"]), 1, 10, isRowContacted).total, 1);
 });

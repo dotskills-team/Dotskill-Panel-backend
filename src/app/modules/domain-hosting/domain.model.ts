@@ -77,6 +77,10 @@ const domainSchema = new Schema<IDomain>(
     lastRenewedAt: { type: Date, default: null },
     lastPaidAmount: { type: Number, min: 0, default: 0 },
 
+    contactedAt: { type: Date, default: null },
+    contactedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    contactedExpiry: { type: Date, default: null },
+
     isDeleted: { type: Boolean, default: false, index: true },
     createdBy: { type: Schema.Types.ObjectId, ref: "User", default: null },
     updatedBy: { type: Schema.Types.ObjectId, ref: "User", default: null },

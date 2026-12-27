@@ -6,6 +6,7 @@ import {
   HostingType,
   PaidBy,
   RenewalStatus,
+  TargetType,
 } from "./domain-hosting.constant";
 
 const objectId = z.string().regex(/^[0-9a-fA-F]{24}$/, "Invalid ID");
@@ -33,6 +34,7 @@ const currencyField = z
 
 const customerSchema = z.object({
   name: z.string().trim().max(150).optional(),
+  contactPerson: z.string().trim().max(150).optional(),
   phone: z.string().trim().max(50).optional(),
   email: z.string().trim().max(200).optional(),
 });
@@ -164,6 +166,15 @@ export const addLogZodSchema = z.object({
   note: z.string().trim().max(1000).optional(),
 });
 
+/** Ticks or unticks "client contacted" on every record of one row. */
+export const setContactedZodSchema = z.object({
+  records: z.array(z.object({ type: z.nativeEnum(TargetType), id: objectId })).min(1).max(50),
+  contacted: z.boolean(),
+  contactMethod: z.nativeEnum(ContactMethod).optional(),
+  note: z.string().trim().max(1000).optional(),
+});
+
+export type SetContactedInput = z.infer<typeof setContactedZodSchema>;
 export type CreateRecordsInput = z.infer<typeof createRecordsZodSchema>;
 export type CreateDomainInput = z.infer<typeof domainBaseSchema>;
 export type UpdateDomainInput = z.infer<typeof updateDomainZodSchema>;

@@ -24,6 +24,7 @@ import {
   CreateHostingInput,
   CreateRecordsInput,
   RenewInput,
+  SetContactedInput,
   UpdateDomainInput,
   UpdateHostingInput,
 } from "./domain-hosting.validation";
@@ -39,7 +40,7 @@ import {
   MASKED_PASSWORD,
 } from "../../utils/credentialCrypto";
 import { getDaysLeft } from "./domain-hosting.utils";
-import { groupRows } from "./domain-hosting.records";
+import { groupRows, isContacted, isRowContacted } from "./domain-hosting.records";
 
 /** The logged-in user, taken from the access token. */
 export interface DomainHostingActor {
@@ -138,7 +139,7 @@ const resolveOwner = async (project?: string | null, customer?: Customer | null)
     const { clientId, clientName } = await resolveProject(project);
     return { project: toId(project), client: clientId, clientName, customer: null };
   }
-  const filled = customer && (customer.name || customer.phone || customer.email);
+  const filled = customer && Object.values(customer).some(Boolean);
   return {
     project: null,
     client: null,
@@ -267,6 +268,39 @@ const toPublicTarget = (type: TargetType, doc: any, actor: DomainHostingActor) =
   type === TargetType.DOMAIN ? toPublicDomain(doc, actor) : toPublicHosting(doc, actor);
 
 /* -------------------------------------------------------------------------- */
+/* Who the record belongs to, and whether they have been contacted            */
+/* -------------------------------------------------------------------------- */
+
+const OWNER_POPULATE = [
+  { path: "project", select: "name" },
+  { path: "client", select: "firstName lastName companyName phone email" },
+  { path: "contactedBy", select: "firstName lastName fullName email" },
+];
+
+const fullName = (person?: { firstName?: string; lastName?: string; fullName?: string } | null) =>
+  person?.fullName || [person?.firstName, person?.lastName].filter(Boolean).join(" ");
+
+/**
+ * Turns the populated references back into ids and adds the names and contact details.
+ * For our projects they come from the client record, otherwise from the typed customer.
+ */
+const withOwnerInfo = ({ project, client, contactedBy, contactedExpiry, ...doc }: any) => {
+  const contacted = isContacted({ ...doc, contactedExpiry });
+  return {
+    ...doc,
+    project: project?._id ?? null,
+    client: client?._id ?? null,
+    customerName: project ? project.name : doc.clientName,
+    contactName: project ? fullName(client) || client?.companyName || "" : (doc.customer?.contactPerson ?? ""),
+    contactPhone: (project ? client?.phone : doc.customer?.phone) ?? "",
+    contactEmail: (project ? client?.email : doc.customer?.email) ?? "",
+    contacted,
+    contactedAt: contacted ? doc.contactedAt : null,
+    contactedByName: contacted ? fullName(contactedBy) || contactedBy?.email || "" : "",
+  };
+};
+
+/* -------------------------------------------------------------------------- */
 /* List / detail                                                              */
 /* -------------------------------------------------------------------------- */
 
@@ -380,12 +414,12 @@ const getTargetById = async (type: TargetType, id: string, actor: DomainHostingA
     query = query.populate("linkedDomains", "domainName status expiryDate");
   }
 
-  const doc = await query.lean();
+  const doc = await query.populate(OWNER_POPULATE).lean();
   if (!doc) {
     throw new AppError(httpStatus.NOT_FOUND, "Record not found");
   }
 
-  return toPublicTarget(type, doc, actor);
+  return toPublicTarget(type, withOwnerInfo(doc), actor);
 };
 
 /* -------------------------------------------------------------------------- */
@@ -465,15 +499,18 @@ const createRecords = async (payload: CreateRecordsInput, actor: DomainHostingAc
       }
 
       if (payload.note) {
+        // Written once: the row shows the history of all its records together.
         await RenewalLog.create(
-          created.map(({ type, id }) => ({
-            targetType: type,
-            targetId: id,
-            action: RenewalAction.NOTE,
-            note: payload.note,
-            createdBy: toId(actor.userId),
-          })),
-          { session, ordered: true },
+          [
+            {
+              targetType: created[0].type,
+              targetId: created[0].id,
+              action: RenewalAction.NOTE,
+              note: payload.note,
+              createdBy: toId(actor.userId),
+            },
+          ],
+          { session },
         );
       }
     });
@@ -509,6 +546,12 @@ const recordsFilter = (type: TargetType, query: Record<string, unknown>) => {
   if (owner === AccountOwner.COMPANY) filter.accountOwner = { $ne: AccountOwner.CLIENT };
 
   if (and.length) filter.$and = and;
+  const term = str(query.searchTerm);
+  if (term) {
+    const regex = { $regex: escapeRegex(term), $options: "i" };
+    const contact = ["customer.contactPerson", "customer.phone", "customer.email"];
+    filter.$or = [...(filter.$or ?? []), ...contact.map((field) => ({ [field]: regex }))];
+  }
   return filter;
 };
 
@@ -516,11 +559,12 @@ const listRecords = async (query: Record<string, unknown>, actor: DomainHostingA
   const page = Math.max(1, Number(query.page) || 1);
   const limit = Math.min(100, Math.max(1, Number(query.limit) || 15));
   const wanted = str(query.type);
+  const contacted = ["yes", "no"].includes(str(query.contacted)) ? str(query.contacted) : "";
 
   const load = async (type: TargetType) => {
     if (wanted && wanted !== type) return { items: [] as any[], matched: [] as string[] };
     const Target = getModel(type);
-    let find = Target.find({ isDeleted: false }).populate("project", "name");
+    let find = Target.find({ isDeleted: false }).populate(OWNER_POPULATE);
     if (type === TargetType.HOSTING) find = find.populate("linkedDomains", "domainName status expiryDate");
     // Everything is read, because a row also shows the records next to the one that matched.
     // The list is small; page it in the database if that stops being true.
@@ -536,7 +580,8 @@ const listRecords = async (query: Record<string, unknown>, actor: DomainHostingA
     [...domains.items, ...hosting.items],
     new Set([...domains.matched, ...hosting.matched]),
     page,
-    limit
+    limit,
+    contacted ? (items) => isRowContacted(items) === (contacted === "yes") : undefined
   );
 
   const notes = await RenewalLog.find({
@@ -547,13 +592,11 @@ const listRecords = async (query: Record<string, unknown>, actor: DomainHostingA
     .populate("createdBy", "firstName lastName fullName email")
     .lean();
 
-  const toRecord = ({ targetType, project, ...doc }: any) => {
+  const toRecord = ({ targetType, ...doc }: any) => {
     const own = notes.filter((note) => String(note.targetId) === String(doc._id));
     return {
-      ...toPublicTarget(targetType, doc, actor),
+      ...toPublicTarget(targetType, withOwnerInfo(doc), actor),
       targetType,
-      project: project?._id ?? null,
-      projectName: project?.name ?? "",
       status: deriveStatus(doc.status, doc.expiryDate),
       noteCount: own.length,
       latestNote: own[0] ? { note: own[0].note, createdBy: own[0].createdBy, createdAt: own[0].createdAt } : null,
@@ -792,6 +835,57 @@ const getLogs = async (type: TargetType, id: string) => {
     .lean();
 };
 
+/**
+ * Marks every given record as contacted (or not) for its current expiry, and writes one
+ * history entry for the whole row.
+ */
+const setContacted = async (payload: SetContactedInput, actor: DomainHostingActor) => {
+  const records = await Promise.all(
+    payload.records.map(async ({ type, id }) => {
+      const doc: any = await getModel(type).findOne({ _id: id, isDeleted: false }).select("expiryDate").lean();
+      if (!doc) throw new AppError(httpStatus.NOT_FOUND, "Record not found");
+      return { type, id, expiryDate: doc.expiryDate ?? null };
+    }),
+  );
+
+  const session = await mongoose.startSession();
+  try {
+    await session.withTransaction(async () => {
+      for (const { type, id, expiryDate } of records) {
+        await getModel(type).updateOne(
+          { _id: id },
+          {
+            $set: {
+              contactedAt: payload.contacted ? new Date() : null,
+              contactedBy: payload.contacted ? toId(actor.userId) : null,
+              contactedExpiry: payload.contacted ? expiryDate : null,
+            },
+          },
+          { session },
+        );
+      }
+
+      if (payload.contacted) {
+        await RenewalLog.create(
+          [
+            {
+              targetType: records[0].type,
+              targetId: toId(records[0].id),
+              action: RenewalAction.CLIENT_CONTACTED,
+              contactMethod: payload.contactMethod ?? null,
+              note: payload.note ?? "",
+              createdBy: toId(actor.userId),
+            },
+          ],
+          { session },
+        );
+      }
+    });
+  } finally {
+    await session.endSession();
+  }
+};
+
 /* -------------------------------------------------------------------------- */
 /* Credential reveal (audited)                                                */
 /* -------------------------------------------------------------------------- */
@@ -973,6 +1067,7 @@ export const DomainHostingService = {
   softDeleteTarget,
   renewTarget,
   addLog,
+  setContacted,
   getLogs,
   revealCredential,
   getDashboardSummary,

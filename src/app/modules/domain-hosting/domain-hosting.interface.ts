@@ -18,6 +18,7 @@ import type { IEncryptedSecret } from "../../utils/credentialCrypto";
 /** A buyer who only took domain / hosting from us, so there is no project. */
 export interface IServiceCustomer {
   name?: string;
+  contactPerson?: string;
   phone?: string;
   email?: string;
 }
@@ -66,6 +67,11 @@ export interface IDomain {
 
   lastRenewedAt?: Date | null;
   lastPaidAmount?: number;
+
+  /** Set when the client was contacted about the expiry in `contactedExpiry`. */
+  contactedAt?: Date | null;
+  contactedBy?: Types.ObjectId | null;
+  contactedExpiry?: Date | null;
 
   isDeleted: boolean;
   createdBy?: Types.ObjectId | null;
@@ -128,6 +134,11 @@ export interface IHosting {
 
   lastRenewedAt?: Date | null;
   lastPaidAmount?: number;
+
+  /** Set when the client was contacted about the expiry in `contactedExpiry`. */
+  contactedAt?: Date | null;
+  contactedBy?: Types.ObjectId | null;
+  contactedExpiry?: Date | null;
 
   isDeleted: boolean;
   createdBy?: Types.ObjectId | null;

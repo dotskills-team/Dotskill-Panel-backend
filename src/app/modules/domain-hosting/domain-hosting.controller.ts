@@ -94,6 +94,16 @@ const listRecords = catchAsync(async (req, res) => {
   });
 });
 
+const setContacted = catchAsync(async (req, res) => {
+  await DomainHostingService.setContacted(req.body, actorOf(req));
+  sendResponse(res, {
+    statusCode: StatusCodes.OK,
+    success: true,
+    message: "Contact status saved",
+    data: null,
+  });
+});
+
 /* ------------------------------------ Domain ------------------------------------ */
 
 const updateDomain = catchAsync(async (req, res) => {
@@ -238,6 +248,7 @@ export const DomainHostingController = {
   deleteTarget,
   createRecords,
   listRecords,
+  setContacted,
   updateDomain,
   updateHosting,
   renewTarget,
