@@ -41,6 +41,9 @@ interface EnvConfig {
   GEMINI_API_KEY: string;
   /** Optional. Gemini model tried first; built-in fallbacks follow (see DEFAULT_AI_MODELS). */
   GEMINI_MODEL?: string;
+  /** Optional. Used only to create the first Super Admin when none exists. */
+  SUPER_ADMIN_EMAIL?: string;
+  SUPER_ADMIN_PASSWORD?: string;
 }
 
 const loadEnvVariables = (): EnvConfig => {
@@ -113,6 +116,8 @@ const loadEnvVariables = (): EnvConfig => {
     DOMAIN_CRON_TIMEZONE: process.env.DOMAIN_CRON_TIMEZONE || undefined,
     GEMINI_API_KEY: process.env.GEMINI_API_KEY as string,
     GEMINI_MODEL: process.env.GEMINI_MODEL || undefined,
+    SUPER_ADMIN_EMAIL: process.env.SUPER_ADMIN_EMAIL || undefined,
+    SUPER_ADMIN_PASSWORD: process.env.SUPER_ADMIN_PASSWORD || undefined,
   };
 };
 

@@ -339,24 +339,59 @@ const expensesSince = async (from: Date, createdBy?: Types.ObjectId, to: Date = 
   return { total: row?.total ?? 0, count: row?.count ?? 0 };
 };
 
-/** Team salary actually paid (payments dated inside the range). Salaries are not stored as Expense records. */
-const salaryPaidBetween = async (from: Date, to: Date) => {
-  const [row] = (await TeamSalary.aggregate([
-    { $match: { cancelledAt: null } },
-    { $unwind: "$payments" },
-    { $match: { "payments.paymentDate": { $gte: from, $lte: to } } },
-    { $group: { _id: null, total: { $sum: "$payments.amount" } } },
-  ])) as Array<{ total: number }>;
-  return row?.total ?? 0;
+/** Payroll month as one number, so a date window can be compared with year + month. */
+const payrollIndex = (date: Date) => date.getUTCFullYear() * 12 + date.getUTCMonth() + 1;
+
+/**
+ * Team salary by payroll month (the month the salary is for, not the day it was
+ * paid): November salary paid in December counts for November. A window that
+ * covers part of a month includes that whole payroll month. Salaries are not
+ * stored as Expense records.
+ */
+const salaryByMonth = async (from: Date, to: Date) => {
+  const rows = (await TeamSalary.aggregate([
+    {
+      $match: {
+        cancelledAt: null,
+        status: { $ne: SalaryPaymentStatus.CANCELLED },
+        $expr: {
+          $and: [
+            { $gte: [{ $add: [{ $multiply: ["$year", 12] }, "$month"] }, payrollIndex(from)] },
+            { $lte: [{ $add: [{ $multiply: ["$year", 12] }, "$month"] }, payrollIndex(to)] },
+          ],
+        },
+      },
+    },
+    {
+      $group: {
+        _id: { y: "$year", m: "$month" },
+        paid: { $sum: "$paidAmount" },
+        due: { $sum: "$dueAmount" },
+      },
+    },
+  ])) as Array<{ _id: { y: number; m: number }; paid: number; due: number }>;
+  return {
+    paid: rows.reduce((s, r) => s + r.paid, 0),
+    due: rows.reduce((s, r) => s + r.due, 0),
+    paidMap: new Map(rows.map((r) => [monthKey(r._id.y, r._id.m), r.paid])),
+  };
 };
 
-/** Staff commission actually paid out. Like salaries, it is not stored as an Expense record. */
-const commissionPaidBetween = async (from: Date, to: Date) => {
-  const [row] = (await CommissionPayment.aggregate([
+/** Staff commission actually paid out, by payment date. Like salaries, it is not stored as an Expense record. */
+const commissionByMonth = async (from: Date, to: Date) => {
+  const rows = (await CommissionPayment.aggregate([
     { $match: { isReversed: false, paymentDate: { $gte: from, $lte: to } } },
-    { $group: { _id: null, total: { $sum: "$amount" } } },
-  ])) as Array<{ total: number }>;
-  return row?.total ?? 0;
+    {
+      $group: {
+        _id: { y: { $year: "$paymentDate" }, m: { $month: "$paymentDate" } },
+        total: { $sum: "$amount" },
+      },
+    },
+  ])) as Array<{ _id: { y: number; m: number }; total: number }>;
+  return {
+    total: rows.reduce((s, r) => s + r.total, 0),
+    map: new Map(rows.map((r) => [monthKey(r._id.y, r._id.m), r.total])),
+  };
 };
 
 const expensesByCategory = async (from: Date, to: Date) =>
@@ -421,12 +456,18 @@ const LEAD_PIPELINE = ["NEW", "CONTACTED", "QUALIFIED", "PROPOSAL_SENT", "NEGOTI
 const buildAdmin = async (actor: FinanceActor, range: DashboardRange): Promise<Body> => {
   const uid = oid(actor.userId);
   const projects = await loadProjects({});
-  const active = projects.filter(isActive);
-  const outstanding = active.reduce((s, p) => s + dueOf(p), 0);
-  const allCollected = projects.reduce((s, p) => s + paidOf(p), 0);
+
+  // "New projects" are the ones whose start date falls in the window. Cancelled
+  // projects are not business won, and nothing is owed on them.
+  const billable = projects.filter((p) => p.status !== "CANCELLED");
+  const newProjects = billable.filter((p) => p.startDate && inRange(p.startDate, range));
+  const newValue = newProjects.reduce((s, p) => s + (p.budget ?? 0), 0);
+  const newDue = newProjects.reduce((s, p) => s + dueOf(p), 0);
+  // Every unpaid amount, delivered projects included, so old dues stay visible.
+  const totalDue = billable.reduce((s, p) => s + dueOf(p), 0);
   const periodCollected = collectedBetween(projects, range);
 
-  const [expPeriod, myBalance, leadRows, openLeads, salaryRows, expenseMap, collectedMap, categories, recentExpenses, salaryPaid, commissionPaid] =
+  const [expPeriod, myBalance, leadRows, openLeads, salary, expenseMap, collectedMap, categories, recentExpenses, commission] =
     await Promise.all([
       expensesSince(range.from, undefined, range.to),
       myAccountsBalance(uid),
@@ -438,45 +479,42 @@ const buildAdmin = async (actor: FinanceActor, range: DashboardRange): Promise<B
         isDeleted: { $ne: true },
         status: { $nin: [LeadStatus.WON, LeadStatus.LOST] },
       }),
-      TeamSalary.aggregate([
-        { $match: { status: { $in: [SalaryPaymentStatus.PENDING, SalaryPaymentStatus.PARTIAL, SalaryPaymentStatus.OVERDUE] }, cancelledAt: null } },
-        { $group: { _id: null, due: { $sum: "$dueAmount" } } },
-      ]) as Promise<Array<{ due: number }>>,
+      salaryByMonth(range.from, range.to),
       expensesByMonth(undefined, range.from, range.to),
       Promise.resolve(collectedByMonth(projects, range)),
       expensesByCategory(range.from, range.to),
       recentExpensesIn(range, 6),
-      salaryPaidBetween(range.from, range.to),
-      commissionPaidBetween(range.from, range.to),
+      commissionByMonth(range.from, range.to),
     ]);
 
-  const salaryDue = salaryRows[0]?.due ?? 0;
   const totalLeads = leadRows.reduce((s, r) => s + r.count, 0);
   const leadCountOf = (status: string) => leadRows.find((r) => r._id === status)?.count ?? 0;
-  const net = periodCollected - (salaryPaid + commissionPaid + expPeriod.total);
+  // Negative when the money received does not cover what went out.
+  const profit = periodCollected - (expPeriod.total + salary.paid + commission.total);
 
   return {
     kpis: [
-      { key: "collected", label: "Revenue", value: periodCollected, format: "currency", hint: `In the selected period · ${formatCount(allCollected)} in total`, tone: "emerald" },
-      { key: "expenses", label: "Expenses", value: expPeriod.total, format: "currency", hint: `${expPeriod.count} recorded in the period`, tone: "rose" },
-      { key: "totalSalary", label: "Total salary", value: salaryPaid, format: "currency", hint: "Team salary paid in the period", tone: "violet" },
-      { key: "commissionPaid", label: "Commission paid", value: commissionPaid, format: "currency", hint: "Staff commission paid in the period", tone: "blue" },
-      { key: "net", label: "Net profit", value: net, format: "currency", hint: "Collected minus (salary + commission + expenses) in the period", tone: net >= 0 ? "teal" : "amber" },
-      { key: "outstanding", label: "Outstanding dues", value: outstanding, format: "currency", hint: `${active.length} active project${active.length === 1 ? "" : "s"} · as of today`, tone: "amber" },
-      { key: "salaryDue", label: "Salary due", value: salaryDue, format: "currency", hint: "Pending team salaries · as of today", tone: "violet" },
+      { key: "collected", label: "Total received", value: periodCollected, format: "currency", hint: "Payments received in the period", tone: "emerald" },
+      { key: "expenses", label: "Total expense", value: expPeriod.total, format: "currency", hint: `${expPeriod.count} recorded in the period`, tone: "rose" },
+      { key: "totalSalary", label: "Total paid salary", value: salary.paid, format: "currency", hint: "Paid for the salary months in the period", tone: "violet" },
+      { key: "commissionPaid", label: "Total commission", value: commission.total, format: "currency", hint: "Staff commission paid in the period", tone: "blue" },
+      { key: "net", label: "Total profit", value: profit, format: "currency", hint: "Received minus (expense + salary + commission)", tone: profit >= 0 ? "teal" : "amber" },
+      { key: "projectValue", label: "New project value", value: newValue, format: "currency", hint: `${newProjects.length} project${newProjects.length === 1 ? "" : "s"} started in the period`, tone: "indigo" },
+      { key: "outstanding", label: "New project due", value: newDue, format: "currency", hint: `${formatCount(totalDue)} due on all projects today`, tone: "amber" },
+      { key: "salaryDue", label: "Salary due", value: salary.due, format: "currency", hint: "Unpaid for the salary months in the period", tone: "violet" },
       { key: "openLeads", label: "Open leads", value: openLeads, format: "number", hint: `${totalLeads} leads in total`, tone: "sky" },
       { key: "myBalance", label: "My accounts", value: myBalance, format: "currency", hint: "Balance on accounts you own", tone: "indigo" },
     ],
     trend: {
       title: "Money in vs money out",
       keys: [
-        { key: "income", label: "Collected", color: "#10b981" },
-        { key: "expense", label: "Expenses", color: "#f43f5e" },
+        { key: "income", label: "Received", color: "#10b981" },
+        { key: "expense", label: "Money out", color: "#f43f5e" },
       ],
       points: range.months.map((m) => ({
         label: m.label,
         income: collectedMap.get(m.key) ?? 0,
-        expense: expenseMap.get(m.key) ?? 0,
+        expense: (expenseMap.get(m.key) ?? 0) + (salary.paidMap.get(m.key) ?? 0) + (commission.map.get(m.key) ?? 0),
       })),
     },
     breakdowns: [
