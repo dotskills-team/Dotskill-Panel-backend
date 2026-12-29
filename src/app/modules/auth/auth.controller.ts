@@ -61,7 +61,14 @@ const resetPassword = catchAsync(
 
 const getNewAccessToken = catchAsync(
   async (req: Request, res: Response, next: NextFunction) => {
-    const refreshToken = req.cookies.refreshToken;
+    // The mobile app sends the token in the body; the web app relies on the
+    // cookie. The body wins because a native HTTP client may still hold an
+    // older cookie.
+    const bodyToken = req.body?.refreshToken;
+    const refreshToken =
+      typeof bodyToken === "string" && bodyToken
+        ? bodyToken
+        : req.cookies?.refreshToken;
 
     if (!refreshToken) {
       throw new AppError(httpStatus.NOT_FOUND, "Refresh token not found");

@@ -55,6 +55,11 @@ export const globalErrorHandler = async(err: any, req: Request, res: Response, n
         message = simplifiedError.message;
         errorSources = simplifiedError.errorSources as TErrorSources[];
     }
+    // Expired or tampered token: clients refresh only on 401.
+    else if (err.name === "TokenExpiredError" || err.name === "JsonWebTokenError") {
+        statusCode = 401;
+        message = err.message;
+    }
     else if (err instanceof AppError) {
         statusCode = err.statusCode;
         message = err.message;
