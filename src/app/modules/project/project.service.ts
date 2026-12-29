@@ -919,6 +919,58 @@ const updateProject = async (
   }
 };
 
+/**
+ * Removes one payment line from a project. The money leaves the account it was
+ * received into (through the ledger) and the project's payment summary is recalculated.
+ */
+const deleteProjectPayment = async (
+  projectId: string,
+  paymentId: string,
+  decodedToken: JwtPayload,
+) => {
+  assertValidObjectId(projectId, "Project ID");
+  assertValidObjectId(paymentId, "Payment ID");
+
+  const session = await mongoose.startSession();
+
+  try {
+    await session.withTransaction(async () => {
+      // Matching on the payment id stops the same payment being reversed twice
+      const before = await Project.findOneAndUpdate(
+        { _id: projectId, isDeleted: false, "payments._id": toObjectId(paymentId) },
+        { $pull: { payments: { _id: toObjectId(paymentId) } } },
+        { new: false, session },
+      ).lean();
+
+      if (!before) {
+        throw new AppError(
+          httpStatus.NOT_FOUND,
+          "Payment not found or already deleted.",
+        );
+      }
+
+      const oldPayments = (before.payments ?? []) as IPayment[];
+      const newPayments = oldPayments.filter((p) => String(p._id) !== paymentId);
+
+      await applyBalanceDiff(oldPayments, newPayments, session, {
+        projectId,
+        userId: decodedToken.userId,
+        note: `Payment deleted: ${before.name}`,
+      });
+
+      await Project.updateOne(
+        { _id: projectId },
+        { $set: computePaymentSummary(newPayments, before.budget) },
+        { session },
+      );
+    });
+
+    return { data: null };
+  } finally {
+    await session.endSession();
+  }
+};
+
 const getStatusStats = async (filter: Record<string, unknown> = {}) => {
   const [agg] = await Project.aggregate([
     {
@@ -1988,6 +2040,7 @@ export const ProjectServices = {
   getDeletedProjects,
   getProjectById,
   updateProject,
+  deleteProjectPayment,
   updateProjectStatus,
   softDeleteProject,
   restoreProject,

@@ -179,6 +179,7 @@ const getAllPayments = async (query: Record<string, string>) => {
     startDate,
     endDate,
     excludeDeletedProjects,
+    includeWithoutAccount,
   } = query;
 
   const page = Math.max(Number(query.page) || 1, 1);
@@ -198,28 +199,24 @@ const getAllPayments = async (query: Record<string, string>) => {
   if (excludeDeletedProjects === "true") projectMatch.isDeleted = false;
 
   // ---- payment level match ----
-  const paymentMatch: Record<string, unknown> = {
-    "payments.financialAccountId": financialAccountId
-      ? new Types.ObjectId(financialAccountId)
-      : { $ne: null },
-  };
+  const paymentMatch: Record<string, unknown> = {};
+  if (financialAccountId) {
+    paymentMatch["payments.financialAccountId"] = new Types.ObjectId(financialAccountId);
+  } else if (includeWithoutAccount !== "true") {
+    // Older payments may have no account; the Payments page asks for them too
+    paymentMatch["payments.financialAccountId"] = { $ne: null };
+  }
 
   if (status !== "ALL") {
     paymentMatch["payments.status"] = status;
   }
 
   if (startDate || endDate) {
-    const range =
-      startDate && endDate
-        ? {
-            $gte: getDayBoundariesUTC(startDate).start,
-            $lte: getDayBoundariesUTC(endDate).end,
-          }
-        : (() => {
-            const { start, end } = getDayBoundariesUTC((startDate || endDate)!);
-            return { $gte: start, $lte: end };
-          })();
-    paymentMatch["payments.date"] = range;
+    // Either end may be left open: only startDate = from that day on
+    paymentMatch["payments.date"] = {
+      ...(startDate ? { $gte: getDayBoundariesUTC(startDate).start } : {}),
+      ...(endDate ? { $lte: getDayBoundariesUTC(endDate).end } : {}),
+    };
   }
 
   const [agg] = await Project.aggregate([
@@ -257,6 +254,8 @@ const getAllPayments = async (query: Record<string, string>) => {
         date: "$payments.date",
         status: "$payments.status",
         note: "$payments.note",
+        category: "$payments.category",
+        isAdvance: "$payments.isAdvance",
         project: {
           _id: "$_id",
           name: "$name",

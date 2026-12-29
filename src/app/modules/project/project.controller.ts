@@ -42,6 +42,23 @@ const updateProject = catchAsync(
     },
 );
 
+const deleteProjectPayment = catchAsync(
+    async (req: Request, res: Response, _next: NextFunction) => {
+        const result = await ProjectServices.deleteProjectPayment(
+            req.params.id as string,
+            req.params.paymentId as string,
+            req.user as JwtPayload,
+        );
+
+        sendResponse(res, {
+            statusCode: httpStatus.OK,
+            success: true,
+            message: "Payment deleted successfully.",
+            data: result.data,
+        });
+    },
+);
+
 const updateProjectStatus = catchAsync(
     async (req: Request, res: Response, _next: NextFunction) => {
         const result = await ProjectServices.updateProjectStatus(
@@ -254,6 +271,7 @@ export const ProjectControllers = {
     getDeletedProjects,
     getProjectById,
     updateProject,
+    deleteProjectPayment,
     updateProjectStatus,
     softDeleteProject,
     restoreProject,

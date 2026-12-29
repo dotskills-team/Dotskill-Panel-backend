@@ -101,6 +101,15 @@ router.post(
   ProjectControllers.sendProjectInvoice,
 );
 
+// Same rights as removing the payment line in the project form.
+router.delete(
+  "/:id/payments/:paymentId",
+  checkAuth(),
+  requirePermission("project:update"),
+  requirePermission("project:value:view"),
+  ProjectControllers.deleteProjectPayment,
+);
+
 router.delete(
   "/:id/delete",
   checkAuth(),
